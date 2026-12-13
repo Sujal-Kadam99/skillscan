@@ -75,3 +75,14 @@ def test_dev_extras_do_not_leak_into_runtime():
     text = open(pyproject, encoding="utf-8").read()
     assert "dependencies = []" in text.replace(" ", "").replace("\n", "") or "dependencies = []" in text
     assert "[project.optional-dependencies]" in text
+
+
+def test_package_avoids_modules_missing_from_the_py39_fallback():
+    """`sys.stdlib_module_names` is 3.10+, so the fallback set is what protects old Pythons.
+
+    Depending on fewer stdlib modules there means less that can differ between versions: the
+    scanner needs no unicode database, only a fixed control-character set.
+"""
+    used = set(imported_modules(package_root()))
+    assert "unicodedata" not in used, "prefer a fixed character set over unicodedata"
+    assert not (used - STDLIB_39 - LOCAL_PACKAGES), sorted(used - STDLIB_39 - LOCAL_PACKAGES)

@@ -134,8 +134,10 @@ def check_links(md: str, problems: list, placeholders: list, pending: list) -> N
         if target.startswith("/"):
             placeholders.add(target)
             continue
-        path = os.path.join(ROOT, target.split("#")[0])
-        if os.path.sep in target and not os.path.exists(path):
+        # README links always use "/", never os.sep, so the separator test must too -
+        # using os.path.sep silently disabled this check on Windows
+        path = os.path.join(ROOT, *target.split("#")[0].split("/"))
+        if "/" in target and not os.path.exists(path):
             problems.append("missing local file referenced in README: %s" % target)
 
 

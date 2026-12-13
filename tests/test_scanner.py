@@ -342,3 +342,14 @@ def test_invisible_only_bundle_is_scanned_not_skipped(tmp_path):
     result = scan_paths([str(bundle)], rules=[get_rule("HID-001"), get_rule("HID-004")])
     assert result.skipped_files == 0, "the file was skipped as binary"
     assert {f.rule_id for f in result.findings} == {"HID-001", "HID-004"}, result.findings
+
+
+def test_link_style_paths_are_separator_independent(tmp_path):
+    """README-style 'docs/x.md' links must resolve on Windows too (os.sep is '\\' there)."""
+    bundle = tmp_path / "pkg"
+    (bundle / "scripts").mkdir(parents=True)
+    (bundle / "SKILL.md").write_text(
+        "---\nname: pkg\nlicense: MIT\n---\n\nRun `scripts/tool.py`.\n", encoding="utf-8")
+    (bundle / "scripts" / "tool.py").write_text("print(1)\n", encoding="utf-8")
+    result = scan_paths([str(bundle)], rules=[__import__("skillscan.rules", fromlist=["get_rule"]).get_rule("REF-001")])
+    assert result.findings == []

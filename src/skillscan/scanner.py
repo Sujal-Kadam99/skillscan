@@ -16,7 +16,6 @@ import fnmatch
 import os
 import re
 import stat
-import unicodedata
 import time
 from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
@@ -41,6 +40,10 @@ DEFAULT_EXCLUDES = (
 
 # A wrapped encoded blob: one base64 chunk per line, optionally quoted, with a
 # trailing comma/backslash/concatenation punctuation.
+_CONTROL_CHARS = frozenset(
+    [chr(c) for c in range(0x00, 0x20)] + [chr(0x7F)] + [chr(c) for c in range(0x80, 0xA0)]
+) - set("\t\n\r\f\v")
+
 B64_LINE = re.compile(r"""^[ \t]*['"]?([A-Za-z0-9+/]{40,}={0,2})['"]?[ \t]*[+,\\]?$""")
 INVISIBLE = re.compile(r"[\u200b\u200c\u200d\u2060\u00ad\u034f\u180e\u202a-\u202e\u2066-\u2069\ufeff]")
 # Suppression directives. A bare `skillscan:ignore` with no rule id is deliberately
@@ -285,12 +288,13 @@ def _looks_binary(head: bytes) -> bool:
                 trimmed = trimmed[:-1]
         else:
             return True
-    # Category Cc (C0/C1 controls) other than the usual whitespace is a strong binary signal.
-    # Cf is deliberately NOT counted: zero-width and bidi characters are the invisible text
-    # that HID-001/004 must detect, and treating them as binary would skip the very file
-    # whose smuggling attempt we are supposed to report.
-    odd = sum(1 for ch in text if unicodedata.category(ch) == "Cc"
-              and ch not in "\t\n\r\f\v")
+    # C0/C1 control characters, minus ordinary whitespace, are a strong binary signal even
+    # when the bytes happen to decode. Cf characters (zero-width, bidi) are deliberately NOT
+    # counted here: they are the invisible text that HID-001/HID-004 must detect, so treating
+    # them as binary would skip the very bundle whose smuggling attempt we should report.
+    # (A fixed character set is used instead of unicodedata, which is not on the 3.9 stdlib
+    # fallback list in scripts/selfcheck.py and made `audit deps` fail on old Pythons.)
+    odd = sum(1 for ch in text if ch in _CONTROL_CHARS)
     return bool(text) and odd > len(text) * 0.30
 
 
