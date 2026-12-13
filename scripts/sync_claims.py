@@ -21,7 +21,8 @@ FILES = ("README.md", "README.zh.md", "CHANGELOG.md",
 
 def measured() -> dict:
     out = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q"],
-                         cwd=ROOT, capture_output=True, text=True).stdout
+                         cwd=ROOT, capture_output=True, text=True,
+                         encoding="utf-8").stdout
     tests = 0
     for line in out.splitlines():
         match = re.search(r":\s*(\d+)\s*$", line)

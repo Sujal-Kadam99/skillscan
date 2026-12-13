@@ -168,3 +168,94 @@ def test_no_hardcoded_posix_tmp_paths():
                     if re.search("[\"']/tmp/", line):
                         hits.append("%s:%d" % (rel, lineno))
     assert hits == [], "hard-coded /tmp paths break Windows CI: " + ", ".join(hits)
+
+
+def _py_files():
+    """Shipped code, tooling and tests - never tests/fixtures, whose sample scripts are
+    data (they intentionally contain unpinned, unencoded, illustrative code)."""
+    out = []
+    for base in ("src/skillscan", "scripts", "tests"):
+        for dirpath, dirnames, names in os.walk(os.path.join(ROOT, base)):
+            dirnames[:] = [d for d in dirnames if d not in {"__pycache__", "fixtures"}]
+            out += [os.path.join(dirpath, n) for n in names if n.endswith(".py")]
+    return sorted(p for p in out if "/fixtures/" not in p.replace(os.sep, "/"))
+
+
+def test_text_writes_declare_encoding():
+    """Pathological on Windows: write_text() uses cp1252 and cannot even emit a zero-width
+    character, so a fixture silently fails there while passing on Linux."""
+    offenders = []
+    for path in _py_files():
+        rel = os.path.relpath(path, ROOT).replace(os.sep, "/")
+        try:
+            tree = ast.parse(open(path, encoding="utf-8").read(), filename=path)
+        except (OSError, SyntaxError):
+            continue
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
+                continue
+            if node.func.attr not in {"write_text", "read_text"}:
+                continue
+            keywords = {kw.arg for kw in node.keywords if kw.arg}
+            if "encoding" not in keywords:
+                offenders.append("%s:%d %s()" % (rel, node.lineno, node.func.attr))
+    assert offenders == [], "Path.write_text/read_text without encoding=: " + ", ".join(offenders)
+
+
+def test_subprocess_text_capture_declares_encoding():
+    """subprocess.run(text=True) decodes with the locale codec; report output contains
+    non-ASCII (CJK rule text, arrows), which crashed the Windows job."""
+    offenders = []
+    for path in _py_files():
+        rel = os.path.relpath(path, ROOT).replace(os.sep, "/")
+        this = os.path.relpath(os.path.abspath(__file__), ROOT).replace(os.sep, "/")
+        if rel == this:
+            # this file quotes subprocess signatures inside assertion messages
+            continue
+        try:
+            tree = ast.parse(open(path, encoding="utf-8").read(), filename=path)
+        except (OSError, SyntaxError):
+            continue
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
+                continue
+            if node.func.attr != "run" or getattr(node.func.value, "id", "") != "subprocess":
+                continue
+            keywords = {kw.arg for kw in node.keywords if kw.arg}
+            text_mode = "text" in keywords or "universal_newlines" in keywords
+            capture = "capture_output" in keywords or "stdout" in keywords
+            if text_mode and capture and "encoding" not in keywords:
+                offenders.append("%s:%d" % (rel, node.lineno))
+    assert offenders == [], "subprocess text capture without encoding=: " + ", ".join(offenders)
+
+
+def test_matrix_covers_every_supported_python_on_every_os():
+    """The README promises 3.9+:3.13 on Linux/macOS/Windows; the workflow must match.
+
+    A runner image dropping 3.9 for ubuntu-latest turned this into a red CI leg: the matrix
+    now pins that version to an image that still provides it, and this test keeps the promise
+    and the workflow aligned.
+    """
+    yaml = _yaml()
+    with open(os.path.join(ROOT, ".github", "workflows", "ci.yml"), encoding="utf-8") as handle:
+        workflow = yaml.safe_load(handle)
+    matrix = workflow["jobs"]["test"]["strategy"]["matrix"]
+    versions = set(matrix["python"]) | {e.get("python") for e in matrix.get("include", [])}
+    assert {"3.9", "3.12", "3.13"} <= versions, versions
+    oses = set(matrix["os"]) | {e.get("os") for e in matrix.get("include", [])}
+    assert len(oses) >= 3, "expected a linux/macos/windows leg"
+    readme = open(os.path.join(ROOT, "README.md"), encoding="utf-8").read()
+    assert "Python 3.9+" in readme or "python-3.9" in readme
+
+
+def test_sarif_upload_job_has_the_required_permission():
+    """GitHub's SARIF ingest needs security-events:write; the document validates fine
+    without it, and then the upload fails with a confusing 'Resource not accessible'."""
+    yaml = _yaml()
+    with open(os.path.join(ROOT, ".github", "workflows", "ci.yml"), encoding="utf-8") as handle:
+        workflow = yaml.safe_load(handle)
+    smoke = workflow["jobs"]["action-smoke"]
+    steps = [s.get("uses", "") for s in smoke["steps"]]
+    assert any("upload-sarif" in s for s in steps), steps
+    perms = smoke.get("permissions") or {}
+    assert perms.get("security-events") == "write", perms

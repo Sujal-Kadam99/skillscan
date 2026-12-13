@@ -57,7 +57,8 @@ def sh(*args: str, cwd: str = "") -> str:
     happened to be in, so a verification step can report on the wrong repository entirely.
     Failures become GitError so callers can print one clear line instead of a traceback.
     """
-    proc = subprocess.run(args, cwd=cwd or None, capture_output=True, text=True)
+    proc = subprocess.run(args, cwd=cwd or None, capture_output=True, text=True,
+                      encoding="utf-8", errors="replace")
     if proc.returncode != 0:
         raise GitError(" %s failed: %s" % (" ".join(args[:3]), proc.stderr.strip()[:160]))
     return proc.stdout

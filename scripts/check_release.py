@@ -36,7 +36,8 @@ CHECK_PREFIXES = ("docs/", ".github/", "skillscan-action/")
 
 def tracked_files(root: str) -> list:
     try:
-        out = subprocess.run(["git", "ls-files"], cwd=root, capture_output=True, text=True, check=True)
+        out = subprocess.run(["git", "ls-files"], cwd=root, capture_output=True, text=True,
+                             encoding="utf-8", check=True)
         return [line for line in out.stdout.splitlines() if line.endswith(TEXT_SUFFIXES)]
     except Exception:  # no git (source tarball) - fall back to a walk
         found = []

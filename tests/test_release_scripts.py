@@ -33,8 +33,11 @@ def run(script: str, *args: str, cwd: str = ROOT,
         env: dict | None = None) -> subprocess.CompletedProcess:
     full = dict(os.environ, PYTHONPATH=os.path.join(ROOT, "src"))
     full.update(env or {})
+    # encoding="utf-8": the scripts print CJK rule text, and text=True would otherwise
+    # decode with the runner's locale codec (cp1252 on Windows) and blow up
     return subprocess.run([sys.executable, os.path.join(SCRIPTS, script), *args],
-                          cwd=cwd, capture_output=True, text=True, env=full, timeout=900)
+                          cwd=cwd, capture_output=True, text=True, encoding="utf-8",
+                          errors="replace", env=full, timeout=900)
 
 
 def load_script(name: str = "api_publish"):
@@ -50,7 +53,7 @@ def scratch_repo(tmp_path):
     repo = tmp_path / "g"
     repo.mkdir()
     git = lambda *a: subprocess.run(["git", "-C", str(repo), *a], check=True,
-                                    capture_output=True, text=True)
+                                    capture_output=True, text=True, encoding="utf-8")
     git("init", "-q")
     (repo / "a.txt").write_text("hello", encoding="utf-8")
     (repo / "b.bin").write_bytes(b"\x00\x01binary")
@@ -143,7 +146,7 @@ def test_set_repo_rewrites_urls_and_is_idempotent(tmp_path):
     pkg = make_project(tmp_path, readme="clone https://github.com/OWNER/skillscan.git\n")
     first = run("set_repo.py", "acme", "--root", str(pkg))
     assert first.returncode == 0 and "1 file(s) to update" in first.stdout
-    text = (pkg / "README.md").read_text()
+    text = (pkg / "README.md").read_text(encoding="utf-8")
     assert "OWNER" not in text and "github.com/acme/skillscan" in text
     assert "0 file(s) to update" in run("set_repo.py", "acme", "--root", str(pkg)).stdout
 
@@ -151,13 +154,13 @@ def test_set_repo_rewrites_urls_and_is_idempotent(tmp_path):
 def test_set_repo_dry_run_writes_nothing(tmp_path):
     pkg = make_project(tmp_path, readme="https://github.com/OWNER/skillscan\n")
     assert "dry-run" in run("set_repo.py", "acme", "--dry-run", "--root", str(pkg)).stdout
-    assert "OWNER" in (pkg / "README.md").read_text()
+    assert "OWNER" in (pkg / "README.md").read_text(encoding="utf-8")
 
 
 def test_set_repo_respects_a_custom_project_name(tmp_path):
     pkg = make_project(tmp_path, readme="https://github.com/OWNER/other-tool\n")
     run("set_repo.py", "acme", "--name", "other-tool", "--root", str(pkg))
-    assert "github.com/acme/other-tool" in (pkg / "README.md").read_text()
+    assert "github.com/acme/other-tool" in (pkg / "README.md").read_text(encoding="utf-8")
 
 
 # ------------------------------------------------------------- verify_readme
@@ -273,7 +276,8 @@ def test_api_publish_collects_and_hashes_from_the_named_repo(tmp_path):
     assert set(blobs) == {"a.txt", "b.bin"}, blobs
     assert all(len(sha) == 40 for sha in blobs.values())
     expected = subprocess.run(["git", "-C", str(repo), "hash-object", str(repo / "a.txt")],
-                              capture_output=True, text=True, check=True).stdout.strip()
+                              capture_output=True, text=True, encoding="utf-8",
+                              check=True).stdout.strip()
     assert blobs["a.txt"] == expected
 
     files = api_publish.collect("HEAD", str(repo))
@@ -288,7 +292,7 @@ def test_collect_honours_executable_modes(tmp_path):
     repo = tmp_path / "m"
     repo.mkdir()
     git = lambda *a: subprocess.run(["git", "-C", str(repo), *a], check=True,
-                                    capture_output=True, text=True)
+                                    capture_output=True, text=True, encoding="utf-8")
     git("init", "-q")
     script = repo / "run.sh"
     script.write_text("#!/bin/sh\necho hi\n", encoding="utf-8")

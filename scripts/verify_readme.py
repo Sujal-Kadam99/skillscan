@@ -56,7 +56,7 @@ def measure() -> dict:
     bench = run_benchmark()
     collected = subprocess.run(
         [sys.executable, "-m", "pytest", "--collect-only", "-q", "tests"],
-        cwd=ROOT, capture_output=True, text=True,
+        cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
         env=dict(os.environ, PYTHONPATH=os.path.join(ROOT, "src")),
     )
     total = 0
@@ -165,7 +165,7 @@ def check_python(body: str, problems: list) -> None:
         script = tmp.name
     try:
         proc = subprocess.run([sys.executable, script], cwd=ROOT,
-                              capture_output=True, text=True, env=env, timeout=240)
+                              capture_output=True, text=True, env=env, timeout=240, encoding="utf-8")
     finally:
         os.unlink(script)
     if proc.returncode != 0:

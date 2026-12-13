@@ -6,6 +6,16 @@ Keep-a-Changelog; the project adheres to semantic versioning.
 ## Unreleased
 
 ### Fixed
+- Locale-encoded I/O on Windows: `Path.write_text/read_text` and `subprocess.run(text=True)`
+  default to the OS codec (cp1252), so writing a zero-width test fixture or reading back a
+  report containing CJK rule text crashed only on Windows runners. Every text call in shipped
+  code, tooling and tests now declares `encoding="utf-8"`, and
+  `tests/test_repo_health.py` walks the AST to fail any future `write_text`/`read_text`/
+  text-mode `subprocess.run` that omits it.
+- CI matrix: current `ubuntu-latest` images no longer offer Python 3.9, so that leg is pinned
+  to `ubuntu-22.04` (with the reason in a comment) instead of silently failing the promised
+  support range; `action-smoke` gained `permissions: security-events: write`, which
+  `upload-sarif` requires - the SARIF document itself validated fine.
 - `skillscan-action/action.yml` had an invalid multi-line `description` (bare continuation
   lines), so GitHub could not parse the action and every `action-smoke` job failed before
   running a scan. `tests/test_repo_health.py` now parses every YAML file in the repo, checks
@@ -51,5 +61,5 @@ Keep-a-Changelog; the project adheres to semantic versioning.
 - `skillscan demo`: generates a 260-bundle synthetic corpus and reports.
 - Composite GitHub Action (`skillscan-action/`) with SARIF output, plus
   `.pre-commit-hooks.yaml`.
-- Test suite: 152 tests, including `tests/test_precision.py`, which pins 33
+- Test suite: 156 tests, including `tests/test_precision.py`, which pins 33
   real-world phrases that must not fire and 4 documented accepted false positives.
