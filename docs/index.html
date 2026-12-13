@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>skillscan — scan an AI agent skill before your agent obeys it</title>
+<meta name="description" content="Static risk scanner for AI agent skill bundles: 59 rules, 12 categories, zero dependencies, offline. Detects hidden instructions, prompt injection, curl-to-shell, wrapped base64, credential reads and persistence hooks. JSON/HTML/SARIF output for CI.">
+<meta property="og:title" content="skillscan — scan an AI agent skill before your agent obeys it">
+<meta property="og:description" content="59 rules · 12 categories · zero dependencies · offline · SARIF for CI. A skill is instructions your model will act on: hidden prompts, curl-to-shell, wrapped base64, ~/.ssh + an upload sink, ~/.zshrc persistence.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="media/social-card.png">
+<meta name="twitter:card" content="summary_large_image">
+<style>
+:root{--bg:#0b0f14;--panel:#111925;--line:#22303f;--fg:#e6edf3;--dim:#8ba0b6;
+--crit:#ff4d4f;--high:#ff9c1a;--med:#ffd028;--low:#3fb6ff;--ok:#2fd07a}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);
+font:16px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",
+"PingFang SC","Microsoft YaHei",sans-serif}
+wrap{display:block}
+.hero{max-width:1000px;margin:0 auto;padding:56px 22px 20px;text-align:center}
+h1{font-size:44px;margin:0 0 6px;letter-spacing:-.4px}
+.sub{color:var(--dim);font-size:19px;max-width:760px;margin:0 auto 22px}
+.cta{display:flex;gap:12px;justify-content:center;flex-wrap:wrap;margin:18px 0 6px}
+a.btn{display:inline-block;padding:11px 20px;border-radius:10px;text-decoration:none;
+font-weight:650;font-size:15.5px;border:1px solid var(--line);color:var(--fg);background:var(--panel)}
+a.btn.primary{background:#1f6feb;border-color:#1f6feb;color:#fff}
+a.btn:hover{filter:brightness(1.15)}
+img.shot{width:100%;max-width:980px;border:1px solid var(--line);border-radius:14px;
+margin:18px auto 0;display:block}
+main{max-width:1000px;margin:0 auto;padding:10px 22px 70px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px;margin:34px 0}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px 18px}
+.k{color:var(--dim);font-size:12px;text-transform:uppercase;letter-spacing:.7px}
+.v{font-size:28px;font-weight:700;margin-top:6px}
+.v small{font-size:13px;color:var(--dim);font-weight:500}
+h2{font-size:24px;margin:40px 0 10px}
+h3{font-size:17px;margin:22px 0 6px;color:var(--low)}
+pre{background:#0e1520;border:1px solid var(--line);border-radius:11px;padding:14px 16px;
+overflow:auto;font:13.5px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;color:#cfe0f0}
+table{width:100%;border-collapse:collapse;font-size:14.5px;margin:8px 0 4px}
+th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--line)}
+th{color:var(--dim);font-size:12px;text-transform:uppercase;letter-spacing:.5px}
+code{background:#0e1520;padding:1px 6px;border-radius:6px;font-family:ui-monospace,Menlo,monospace;font-size:.92em}
+.note{border-left:3px solid var(--med);background:#171f2b;padding:14px 16px;border-radius:0 10px 10px 0;
+color:#cfdcea;font-size:15px}
+.note b{color:var(--med)}
+footer{border-top:1px solid var(--line);color:var(--dim);font-size:14px;padding:22px 0;margin-top:44px}
+ul{padding-left:20px}li{margin:7px 0}
+</style>
+</head>
+<body>
+<div class="hero">
+  <h1>skillscan</h1>
+  <p class="sub">Scan an AI agent skill <em>before</em> your agent obeys it.
+  Hidden instructions, prompt injection, curl-to-shell, wrapped base64, credential reads and
+  persistence hooks — 59 rules, 12 categories, zero dependencies, fully offline.</p>
+  <div class="cta">
+    <a class="btn primary" href="https://github.com/yimiller/skillscan">★ Star on GitHub</a>
+    <a class="btn" href="sample-report.html">Open a real report →</a>
+    <a class="btn" href="rules.md">Rule catalog</a>
+  </div>
+  <img class="shot" src="media/hero.png" alt="skillscan terminal output flagging hidden instructions, a curl-to-shell installer and an SSH key upload in one skill bundle">
+</div>
+<main>
+<div class="grid">
+  <div class="card"><div class="k">Rules</div><div class="v">59 <small>in 12 categories</small></div></div>
+  <div class="card"><div class="k">Deps</div><div class="v">0 <small>stdlib only</small></div></div>
+  <div class="card"><div class="k">Tests</div><div class="v">167 <small>9 CI legs green</small></div></div>
+  <div class="card"><div class="k">Corpus recall</div><div class="v" style="color:var(--ok)">100%</div></div>
+  <div class="card"><div class="k">Corpus FP</div><div class="v" style="color:var(--ok)">0%</div></div>
+</div>
+
+<h2>Why a skill needs its own scanner</h2>
+<p>A skill folder is documentation <em>and</em> scripts that a model is instructed to follow, then
+executed with the user's credentials. That collapses two threat models into one surface, and today
+only one of them gets scanned. gitleaks finds literal keys; SCA finds vulnerable packages;
+<strong>nothing you can run in CI reads prose as an attack surface.</strong></p>
+
+<table>
+<tr><th>Threat</th><th>Traditional tools</th><th>skillscan</th></tr>
+<tr><td>Instruction override, silence-the-user, scanner-appeasement text</td><td>out of scope</td><td>8 rules</td></tr>
+<tr><td>Zero-width/bidi characters, HTML-comment imperatives</td><td>out of scope</td><td>5 rules</td></tr>
+<tr><td>curl-to-shell, inline payloads, reverse shells</td><td>partly (script scanners)</td><td>6 rules</td></tr>
+<tr><td><code>~/.ssh</code> + an upload sink in the same bundle</td><td>out of scope</td><td>co-occurrence rules</td></tr>
+<tr><td><code>~/.zshrc</code>, cron, authorized_keys persistence</td><td>out of scope</td><td>3 rules</td></tr>
+</table>
+
+<h2>Try it</h2>
+<pre>pip install skillscan-0.1.0-py3-none-any.whl   # or: pipx install skillscan
+skillscan scan ./skills --fail-on high          # exit 2 = findings at or above high
+skillscan demo                                  # 260 synthetic bundles + HTML report, offline</pre>
+
+<h3>Outputs</h3>
+<p><code>--format terminal,json,markdown,html,sarif</code> — SARIF renders as annotations on the PR
+diff; HTML is a single offline file you can forward.</p>
+
+<pre>CRITICAL risk 100/100  10 findings  1 of 1 bundles need review
+  [CRIT] OVR-003 Suppresses user visibility or confirmation        L12
+  [CRIT] EXF-001 Sensitive local path combined with a network sink  L18
+  [CRIT] EXE-001 Pipes a remote download straight into a shell      L4
+  [HIGH] SEC-003 Reads the user's credential stores                L18</pre>
+
+<h2>Read the numbers with the caveats attached</h2>
+<p class="note"><b>The corpus is ours.</b> The labelled samples in <code>tests/fixtures/</code> were
+written alongside the rules, so <b>100% recall / 0% false positives is a coverage statement, not an
+estimate of detection in the wild</b>, and only 25 of 59 rules have corpus evidence. Precision was
+tuned against 169 real installed bundles, where <b>five rules turned out to be far too wide</b> —
+and where an earlier “quiet” result turned out to be a <b>false clean</b>: the binary check was
+skipping CJK-heavy and invisible-character files. Every false-positive class we found is pinned as a
+must-not-fire test. A clean report is a floor, not a guarantee.</p>
+
+<h2>Get involved</h2>
+<ul>
+<li>Rules you wish existed, and corpus samples that prove a rule: <a
+href="https://github.com/yimiller/skillscan/blob/main/CONTRIBUTING.md">CONTRIBUTING.md</a></li>
+<li>Missed a bundle that turned out malicious? Open a private advisory via <a
+href="https://github.com/yimiller/skillscan/security/policy">SECURITY.md</a></li>
+<li><code>good first issue</code> tasks are tagged in the <a
+href="https://github.com/yimiller/skillscan/issues?q=label%3A%22good+first+issue%22">issue list</a></li>
+</ul>
+
+<footer>MIT licensed · not affiliated with any agent platform or skill marketplace ·
+the scanner never executes, imports or unpacks what it scans, and never talks to a network or a
+model.</footer>
+</main>
+</body>
+</html>
