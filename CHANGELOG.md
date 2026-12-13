@@ -5,6 +5,13 @@ Keep-a-Changelog; the project adheres to semantic versioning.
 
 ## Unreleased
 
+### Fixed
+- CI caught a sandbox-only false green: `scripts/make_assets.py` imports Pillow, which was
+  not declared anywhere, so the suite passed locally and failed on every runner. Pillow is
+  now the optional `media` extra, the image test skips when it is absent, and the script
+  exits with an install hint instead of an ImportError traceback (it catches `ImportError`,
+  not only `ModuleNotFoundError`, since stubbed installs raise the base class).
+
 ### Added
 - Rule catalog: 59 rules across 12 categories (exfiltration, instruction-override,
   hidden-instruction, remote-execution, destructive, persistence,
@@ -29,5 +36,5 @@ Keep-a-Changelog; the project adheres to semantic versioning.
 - `skillscan demo`: generates a 260-bundle synthetic corpus and reports.
 - Composite GitHub Action (`skillscan-action/`) with SARIF output, plus
   `.pre-commit-hooks.yaml`.
-- Test suite: 139 tests, including `tests/test_precision.py`, which pins 33
+- Test suite: 141 tests, including `tests/test_precision.py`, which pins 33
   real-world phrases that must not fire and 4 documented accepted false positives.

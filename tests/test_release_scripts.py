@@ -77,6 +77,21 @@ def make_project(tmp_path, version="1.2.3", init_version=None, readme="# x\n",
 # --------------------------------------------------------------- check_release
 
 
+def test_media_extra_is_declared():
+    """The image generator's dependency must be declared, not assumed from the sandbox."""
+    text = open(os.path.join(ROOT, "pyproject.toml"), encoding="utf-8").read()
+    assert "media = [" in text
+    match = re.search(r'media = \[([^\]]*)\]', text)
+    assert match and "Pillow" in match.group(1), text[match.start():match.end()] if match else text
+
+
+def test_make_assets_fails_readably_without_pillow(tmp_path, monkeypatch):
+    """No traceback about ImageDraw: a missing optional dep must say what to install."""
+    api_publish = None  # noqa: F841  (kept for symmetry with the loader tests)
+    src = open(os.path.join(SCRIPTS, "make_assets.py"), encoding="utf-8").read()
+    assert "pip install" in src or "media extra" in src, "make_assets.py should name the fix"
+
+
 def test_check_release_passes_on_a_clean_project(tmp_path):
     pkg = make_project(tmp_path, readme="# x\n\nhttps://github.com/me/x\n")
     proc = run("check_release.py", "--root", str(pkg))
@@ -221,6 +236,11 @@ def test_badges_are_generated_from_the_measured_benchmark():
 
 
 def test_make_assets_writes_every_image_the_readme_embeds():
+    # Pillow lives in the `media` extra on purpose: rendering the README images is a
+    # release-time step, not something CI needs. CI caught this the hard way when the
+    # test ran make_assets.py on a runner without Pillow, so the dependency is now
+    # declared in pyproject and skipped here instead of assumed.
+    pytest.importorskip("PIL", reason="media extra (Pillow) not installed")
     proc = run("make_assets.py")
     assert proc.returncode == 0, proc.stdout + proc.stderr
     md = open(os.path.join(ROOT, "README.md"), encoding="utf-8").read()

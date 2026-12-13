@@ -24,7 +24,13 @@ Manual sequence, if you would rather do it a step at a time:
    ```bash
    bash scripts/demo.sh
    python3 scripts/badge.py
+   python3 -m pip install -e '.[media]' && python3 scripts/make_assets.py   # PNGs only
    ```
+
+   `make_assets.py` needs Pillow from the optional `media` extra; CI never installs it and
+   the image test skips, because regenerating README art is a release step, not a
+   correctness check on the scanner. Re-run it whenever the measured numbers or rule
+   counts quoted in `docs/media/hero.png` change.
 
 5. Gate check:
 

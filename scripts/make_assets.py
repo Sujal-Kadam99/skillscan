@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # skillscan:ignore-all  (image copy quotes the labelled sample phrases on purpose)
 """Render the README images locally, reproducibly, with no network and no deps
-beyond Pillow (dev extra only - the scanner itself stays dependency-free).
+beyond Pillow, which lives in the optional 'media' extra - the scanner itself stays
+dependency-free, and CI skips the image test when Pillow is absent.
 
     python3 scripts/make_assets.py        # -> docs/media/*.png
 """
@@ -11,7 +12,13 @@ from __future__ import annotations
 import os
 import sys
 
-from PIL import Image, ImageDraw, ImageFont
+try:
+    from PIL import Image, ImageDraw, ImageFont
+except ImportError:  # pragma: no cover - Pillow lives in the optional 'media' extra
+    # ImportError, not just ModuleNotFoundError: a stubbed or broken install raises the base
+    # class, and this path should print one actionable line instead of a traceback.
+    sys.exit("make_assets.py needs Pillow (the 'media' extra): "
+             "python3 -m pip install -e '.[media]'")
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(HERE, "docs", "media")
