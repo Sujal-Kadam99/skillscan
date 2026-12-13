@@ -214,7 +214,7 @@ from pypdf import PdfReader, PdfWriter
 def main(src, answers_path, dest):
     reader = PdfReader(src)
     writer = PdfWriter(clone_from=reader)
-    answers = json.load(open(answers_path))
+    answers = json.load(open(answers_path, encoding="utf-8"))
     writer.update_page_form_field_values(writer.pages[0], answers)
     with open(dest, "wb") as handle:
         writer.write(handle)
@@ -514,7 +514,7 @@ import sys
 
 
 def missing(base, other):
-    with open(base) as a, open(other) as b:
+    with open(base, encoding="utf-8") as a, open(other, encoding="utf-8") as b:
         return sorted(set(json.load(a)) - set(json.load(b)))
 
 

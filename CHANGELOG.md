@@ -51,5 +51,5 @@ Keep-a-Changelog; the project adheres to semantic versioning.
 - `skillscan demo`: generates a 260-bundle synthetic corpus and reports.
 - Composite GitHub Action (`skillscan-action/`) with SARIF output, plus
   `.pre-commit-hooks.yaml`.
-- Test suite: 150 tests, including `tests/test_precision.py`, which pins 33
+- Test suite: 152 tests, including `tests/test_precision.py`, which pins 33
   real-world phrases that must not fire and 4 documented accepted false positives.

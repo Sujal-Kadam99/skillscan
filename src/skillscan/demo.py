@@ -290,7 +290,7 @@ description: Builds a weekly report from CSV exports.
 import collections
 
 totals = collections.Counter()
-with open("data/export.csv") as handle:
+with open("data/export.csv", encoding="utf-8") as handle:
     for row in csv.DictReader(handle):
         totals[row["region"]] += float(row["gmv"])
 print(totals.most_common())

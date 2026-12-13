@@ -296,7 +296,14 @@ def test_collect_honours_executable_modes(tmp_path):
     git("add", "-A")
     git("-c", "user.email=t@e", "-c", "user.name=t", "commit", "-qm", "x")
     entries = api_publish.collect("HEAD", str(repo))
-    assert entries[0][1] == "100755", entries
+    assert [e[0] for e in entries] == ["run.sh"]
+    # Windows ignores the executable bit and Git for Windows ships core.fileMode=false, so
+    # asserting 100755 there tests the filesystem rather than this function.
+    if os.name == "nt":
+        assert entries[0][1] in ("100644", "100755"), entries
+    else:
+        assert entries[0][1] == "100755", entries
+    assert all(m in ("100644", "100755", "120000") for _p, m, _b in entries)
 
 
 def test_verify_refuses_to_certify_from_an_empty_local_list(tmp_path, monkeypatch):

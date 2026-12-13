@@ -13,6 +13,10 @@ scannable secret into the repository.
 
 from __future__ import annotations
 
+import os
+import re
+import subprocess
+
 import pytest
 
 from skillscan.rules import get_rule
@@ -45,7 +49,7 @@ class _File:
         self.lines = [line]
         self.rel = rel
         self.name = rel.rsplit("/", 1)[-1]
-        self.path = "/tmp/" + rel
+        self.path = rel  # synthetic records are never opened from disk
         self.skipped = ""
         self.executable = False
         self.suffix = ".js"
@@ -93,7 +97,7 @@ def test_no_commitment_contains_a_verbatim_vendor_key_format():
                        r"xox[baprs]-[0-9A-Za-z-]{10,})")
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     offenders = []
-    for line in os.popen("git ls-files").read().split("\n"):
+    for line in subprocess.run(["git", "ls-files"], capture_output=True, text=True, encoding="utf-8").stdout.split("\n"):
         path = os.path.join(root, line)
         if not line or line.endswith(".png") or not os.path.isfile(path):
             continue

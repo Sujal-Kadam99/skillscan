@@ -153,8 +153,13 @@ def test_windows_line_endings_scan_like_unix_ones(tmp_path):
         ['    "%s"' % chunk for chunk in [
             "A" * 56, "B" * 56, "C" * 56]]) + "\n)\nexec(''.join(STAGE))\n"
     windows = unix.replace("\n", "\r\n")
-    for label, body in (("unix", unix), ("windows", windows)):
-        write(tmp_path, "crlf-%s/SKILL.md" % label, body)
+    for label, body in (("crlf-unix", unix), ("crlf-windows", windows)):
+        # newline="" so write_text does not translate \n -> \r\n a second time on Windows,
+        # which would leave \r\r\n and make the fixtures differ by more than line endings
+        target = tmp_path / label / "SKILL.md"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with open(target, "w", encoding="utf-8", newline="") as handle:
+            handle.write(body)
     result = scan_paths([str(tmp_path / "crlf-unix"), str(tmp_path / "crlf-windows")],
                         rules=[get_rule("OBF-002")])
     hits = {b.name for b in result.bundles if b.findings}

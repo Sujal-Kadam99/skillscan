@@ -26,6 +26,7 @@ import re
 import os
 import subprocess
 import sys
+import tempfile
 
 DEFAULT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ROOT = DEFAULT_ROOT
@@ -147,9 +148,15 @@ def check_python(body: str, problems: list) -> None:
     """
     if "skillscan" not in body:
         return
-    body = body.replace('"./skills"', '"%s"' % os.path.join(ROOT, "tests", "fixtures", "malicious"))
-    real = "import os\nfrom skillscan import scan_paths\n" + body
-    env = dict(os.environ, PYTHONPATH=os.path.join(ROOT, "src"))
+    # The scan target is passed through the environment instead of being written into the
+    # block: a Windows path inside a non-raw string literal turns D:\\a\\skillscan into
+    # '\\a' + 'skillscan', which silently corrupts the example (caught on a Windows runner).
+    target = os.path.join(ROOT, "tests", "fixtures", "malicious")
+    real = ("import os\nfrom skillscan import scan_paths\n"
+            "_T = os.environ['SKILLSCAN_README_TARGET']\n"
+            + body.replace('"./skills"', "_T"))
+    env = dict(os.environ, PYTHONPATH=os.path.join(ROOT, "src"),
+               SKILLSCAN_README_TARGET=target)
     import tempfile
 
     # no hard-coded /tmp: Windows runners (and any non-POSIX CI) have no such directory
@@ -164,6 +171,11 @@ def check_python(body: str, problems: list) -> None:
     if proc.returncode != 0:
         problems.append("README python block failed:\n$ %s\n%s"
                         % (body.strip().splitlines()[-1], proc.stderr.strip()[-600:]))
+
+
+def _scratch_dir() -> str:
+    """Where README examples may write reports (never a hard-coded POSIX path)."""
+    return os.path.join(tempfile.gettempdir(), "skillscan-readme-out")
 
 
 def check_cli(argument_line: str, problems: list, run_it: bool) -> None:
@@ -197,7 +209,7 @@ def check_cli(argument_line: str, problems: list, run_it: bool) -> None:
         argv = subst
     else:
         argv = ["scan"] + subst
-    out_dir = "/tmp/_readme_out"
+    out_dir = _scratch_dir()
     argv = [a if a != "reports/" and a != "docs/media" else out_dir for a in argv]
     if "-o" in argv:
         index = argv.index("-o")

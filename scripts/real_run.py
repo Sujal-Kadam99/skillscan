@@ -108,5 +108,5 @@ open("docs/real-run.md", "w", encoding="utf-8").write("\n".join(lines))
 json.dump({"bundles": len(res.bundles), "files": res.scanned_files,
            "findings": len(res.findings), "severity": dict(sev),
            "per_rule": dict(per), "high_bundles": len(high_plus)},
-          open("docs/real-run-summary.json", "w"), indent=2, sort_keys=True)
+          open("docs/real-run-summary.json", "w", encoding="utf-8"), indent=2, sort_keys=True)
 print("wrote docs/real-run.md:", len(res.findings), "findings,", len(high_plus), "bundles high+")
