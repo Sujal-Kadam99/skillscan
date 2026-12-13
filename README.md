@@ -398,7 +398,7 @@ PRs are:
 2. **a precision regression** — a real benign phrase that annoys you, pinned in
    `tests/test_precision.py`.
 
-Good first issues are live: [corpus samples for unevidenced rules](../../issues/1), [guardrail-bypass rule](../../issues/2), [`skillscan ci`](../../issues/3), [baseline file](../../issues/4), [precision sweep](../../issues/5) —
+Good first issues are live: [corpus samples for unevidenced rules](https://github.com/yimiller/skillscan/issues/1), [guardrail-bypass rule](https://github.com/yimiller/skillscan/issues/2), [`skillscan ci`](https://github.com/yimiller/skillscan/issues/3), [baseline file](https://github.com/yimiller/skillscan/issues/4), [precision sweep](https://github.com/yimiller/skillscan/issues/5) —
 the usual shape is "add rule for X, here is the sample".
 
 One-command release (needs an authenticated `gh`; verifies everything first):

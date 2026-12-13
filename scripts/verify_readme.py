@@ -131,6 +131,10 @@ def check_links(md: str, problems: list, placeholders: list, pending: list) -> N
             if anchor and anchor not in used:
                 problems.append("broken in-page anchor: %s" % target)
             continue
+        if re.match(r"^\.\./", target):
+            # repository-root links as written in the README resolve against github.com,
+            # not the filesystem
+            continue
         if target.startswith("/"):
             placeholders.add(target)
             continue
