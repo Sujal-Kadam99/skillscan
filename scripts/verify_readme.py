@@ -150,10 +150,17 @@ def check_python(body: str, problems: list) -> None:
     body = body.replace('"./skills"', '"%s"' % os.path.join(ROOT, "tests", "fixtures", "malicious"))
     real = "import os\nfrom skillscan import scan_paths\n" + body
     env = dict(os.environ, PYTHONPATH=os.path.join(ROOT, "src"))
-    with open("/tmp/_readme_py.py", "w", encoding="utf-8") as handle:
-        handle.write(real)
-    proc = subprocess.run([sys.executable, "/tmp/_readme_py.py"], cwd=ROOT,
-                          capture_output=True, text=True, env=env, timeout=240)
+    import tempfile
+
+    # no hard-coded /tmp: Windows runners (and any non-POSIX CI) have no such directory
+    with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False, encoding="utf-8") as tmp:
+        tmp.write(real)
+        script = tmp.name
+    try:
+        proc = subprocess.run([sys.executable, script], cwd=ROOT,
+                              capture_output=True, text=True, env=env, timeout=240)
+    finally:
+        os.unlink(script)
     if proc.returncode != 0:
         problems.append("README python block failed:\n$ %s\n%s"
                         % (body.strip().splitlines()[-1], proc.stderr.strip()[-600:]))

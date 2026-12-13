@@ -14,10 +14,41 @@ import os
 import sys
 from typing import Dict, List, Optional, Set
 
-STDLIB_39 = set(getattr(sys, "stdlib_module_names", ())) or {
-    "abc", "argparse", "ast", "base64", "collections", "dataclasses", "enum", "fnmatch",
-    "json", "os", "re", "shutil", "stat", "sys", "time", "typing", "unittest", "urllib",
-}
+def _stdlib_names() -> set:
+    """Top-level stdlib module names.
+
+    ``sys.stdlib_module_names`` is Python 3.10+; on 3.9 (and on builds that hide it) fall
+    back to listing the stdlib directory, then to a hand-kept set. Without this, `audit deps`
+    reported our own stdlib imports as third-party on 3.9 and failed CI.
+    """
+    names = set(getattr(sys, "stdlib_module_names", ()))
+    if names:
+        return names
+    import sysconfig
+
+    stdlib = sysconfig.get_paths().get("stdlib") or ""
+    if stdlib and os.path.isdir(stdlib):
+        for entry in os.listdir(stdlib):
+            stem = entry.split(".")[0]
+            if entry.endswith((".py", ".pyc")):
+                names.add(stem)
+            elif entry.endswith((".so", ".dylib")):
+                names.add(stem.split(".")[0])
+        for entry in os.listdir(stdlib):
+            full = os.path.join(stdlib, entry)
+            if os.path.isdir(full) and os.path.isfile(
+                    os.path.join(full, "__init__.py")):
+                names.add(entry)
+    names |= {"abc", "argparse", "ast", "base64", "collections", "dataclasses", "enum",
+              "fnmatch", "json", "os", "posixpath", "re", "sched", "shutil", "sitecustomize",
+              "stat", "sys", "sysconfig", "tempfile", "time", "types", "typing", "unittest",
+              "urllib", "warnings", "email", "http", "importlib", "logging", "multiprocessing",
+              "subprocess", "socket", "ssl", "asyncio", "pathlib", "zipfile", "csv", "html"}
+    names |= set(sys.builtin_module_names)
+    return names
+
+
+STDLIB_39 = _stdlib_names()
 LOCAL_PACKAGES = {"skillscan"}
 
 

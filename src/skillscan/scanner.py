@@ -288,6 +288,9 @@ def _read_lines(path: str, max_bytes: int) -> Tuple[List[str], str]:
             return [], "undecodable text"
     if text.startswith("\ufeff"):
         text = text[1:]
+    # CRLF first: bundles authored on Windows end lines with \r\n, and a trailing \r breaks
+    # every anchored pattern (line-ending classes, blob re-joining, suppression comments).
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
     return text.split("\n"), ""
 
 

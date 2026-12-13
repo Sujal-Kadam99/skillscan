@@ -26,11 +26,11 @@ inputs:
     required: false
     default: '3.11'
   install-spec:
-    description: 'What to pip install if skillscan is not already importable. '
-                 'Use a git URL until the PyPI name is reserved, e.g. '
-                 'git+https://github.com/yimiller/skillscan.git@v0.1.0'
+    description: >-
+      What to pip install when skillscan is not already importable. Use a git URL until the
+      PyPI name is reserved, for example git+https://github.com/yimiller/skillscan.git@v0.1.0
     required: false
-    default: 'skillscan'
+    default: skillscan
 outputs:
   report-json:
     description: 'Path of the written JSON report'

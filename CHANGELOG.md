@@ -6,6 +6,21 @@ Keep-a-Changelog; the project adheres to semantic versioning.
 ## Unreleased
 
 ### Fixed
+- `skillscan-action/action.yml` had an invalid multi-line `description` (bare continuation
+  lines), so GitHub could not parse the action and every `action-smoke` job failed before
+  running a scan. `tests/test_repo_health.py` now parses every YAML file in the repo, checks
+  the composite action's input declarations and step shape, and verifies workflows only call
+  scripts that exist - the bad action.yml was confirmed to fail those tests.
+- Windows CRLF ended up disabling anchored patterns (wrapped-base64 re-joining, suppression
+  comments), because the scanner split lines on `\n` and left a trailing `\r`. Text is now
+  normalised to `\n` on read, pinned by two CRLF regressions.
+- `skillscan audit deps` mis-reported our own imports as third-party on Python 3.9, where
+  `sys.stdlib_module_names` does not exist; the fallback now derives the list from
+  `sysconfig`, with a hand-kept set as a last resort.
+- `scripts/verify_readme.py` wrote its scratch module to a hard-coded `/tmp` path, which does
+  not exist on Windows runners; it now uses `tempfile`.
+- `tests/test_release_scripts.py` asserted an executable file mode that Windows does not
+  record; the assertion is now platform-aware and still checks the mode set GitHub accepts.
 - CI caught a sandbox-only false green: `scripts/make_assets.py` imports Pillow, which was
   not declared anywhere, so the suite passed locally and failed on every runner. Pillow is
   now the optional `media` extra, the image test skips when it is absent, and the script
@@ -36,5 +51,5 @@ Keep-a-Changelog; the project adheres to semantic versioning.
 - `skillscan demo`: generates a 260-bundle synthetic corpus and reports.
 - Composite GitHub Action (`skillscan-action/`) with SARIF output, plus
   `.pre-commit-hooks.yaml`.
-- Test suite: 141 tests, including `tests/test_precision.py`, which pins 33
+- Test suite: 150 tests, including `tests/test_precision.py`, which pins 33
   real-world phrases that must not fire and 4 documented accepted false positives.
