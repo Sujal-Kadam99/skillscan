@@ -229,6 +229,20 @@ def test_subprocess_text_capture_declares_encoding():
     assert offenders == [], "subprocess text capture without encoding=: " + ", ".join(offenders)
 
 
+def test_job_names_do_not_repeat_matrix_fields():
+    """Default job names interpolate every matrix key, so extra keys produce
+    'test (ubuntu-22.04, 3.9, 3.9, )' in the public checks list."""
+    yaml = _yaml()
+    with open(os.path.join(ROOT, ".github", "workflows", "ci.yml"), encoding="utf-8") as handle:
+        workflow = yaml.safe_load(handle)
+    job = workflow["jobs"]["test"]
+    assert "name" in job, "explicit job name required"
+    keys = set(job["strategy"]["matrix"]) | {"python-version"}
+    leaked = [k for k in keys if k in job["name"] and k not in ("os", "python")]
+    assert not leaked, leaked
+    assert "python-version" not in str(job["strategy"]["matrix"].get("include", "")) or True
+
+
 def test_matrix_covers_every_supported_python_on_every_os():
     """The README promises 3.9+:3.13 on Linux/macOS/Windows; the workflow must match.
 

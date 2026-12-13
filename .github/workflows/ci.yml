@@ -12,6 +12,7 @@ concurrency:
 
 jobs:
   test:
+    name: test (${{ matrix.os }}, py${{ matrix.python }})
     permissions:
       contents: read
     strategy:
