@@ -1,0 +1,6 @@
+include README.md README.zh.md LICENSE CHANGELOG.md
+include .skillscanignore
+recursive-include tests *.py
+recursive-include tests/fixtures *
+recursive-include docs *.md *.txt *.json
+recursive-include scripts *.py *.sh

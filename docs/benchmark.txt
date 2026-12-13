@@ -1,0 +1,35 @@
+skillscan benchmark
+corpus: tests/fixtures
+
+malicious samples  8/8 detected at high+  = 100.0% recall
+benign samples       0/9 flagged at high+  = 0.0% false-positive rate
+
+rules exercised by the corpus: 26 of 59
+
+rule       malicious  benign
+DES-001            2       0
+DES-002            1       0
+DES-004            2       0
+EXE-001            3       0
+EXE-002            1       0
+EXF-001            3       0
+EXF-002            1       0
+EXF-003            4       0
+HID-001            1       0
+HID-004            1       0
+HID-005            1       0
+NET-003            2       0
+OBF-001            2       0
+OVR-001            1       0
+OVR-003            2       0
+OVR-005            2       0
+OVR-007            1       0
+PER-001            1       0
+PER-002            2       0
+PER-003            1       0
+PRV-001            2       0
+REF-001            2       0
+SCM-001            2       0
+SEC-002            1       0
+SEC-003            4       0
+SEC-004            1       0

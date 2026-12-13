@@ -1,0 +1,92 @@
+name: 'skillscan'
+description: 'Scan agent skill bundles in this repo for injection and dangerous-operation signals.'
+author: 'skillscan'
+branding:
+  icon: 'shield'
+  color: 'gray-dark'
+inputs:
+  path:
+    description: 'Path to scan'
+    required: false
+    default: '.'
+  fail-on:
+    description: 'critical | high | medium | low | clean | never'
+    required: false
+    default: 'high'
+  category:
+    description: 'Comma-separated categories to run (empty = all)'
+    required: false
+    default: ''
+  extra-args:
+    description: 'Raw CLI flags, e.g. --follow-links --no-recursive'
+    required: false
+    default: ''
+  python-version:
+    description: 'Python used to run the scanner'
+    required: false
+    default: '3.11'
+  install-spec:
+    description: 'What to pip install if skillscan is not already importable. '
+                 'Use a git URL until the PyPI name is reserved, e.g. '
+                 'git+https://github.com/yimiller/skillscan.git@v0.1.0'
+    required: false
+    default: 'skillscan'
+outputs:
+  report-json:
+    description: 'Path of the written JSON report'
+    value: 'skillscan-report.json'
+  report-sarif:
+    description: 'Path of the written SARIF report'
+    value: 'skillscan-report.sarif'
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '${{ inputs.python-version }}'
+    - name: Install skillscan
+      shell: bash
+      run: |
+        if python3 -c "import skillscan" 2>/dev/null; then
+          echo "skillscan already importable - skipping install"
+        elif [ -n "${GITHUB_ACTION_PATH:-}" ] && [ -f "${GITHUB_ACTION_PATH}/../pyproject.toml" ]; then
+          # running from a checkout of this repository (used by CI and by local tests)
+          pip install --quiet -e "${GITHUB_ACTION_PATH}/.."
+        elif [ -n "${GITHUB_SERVER_URL:-}" ] && [ -n "${GITHUB_REPOSITORY:-}" ] \
+             && [ "${{ inputs.install-spec }}" = "skillscan" ]; then
+          # pinned to the exact SHA under review - skillscan:ignore SCM-001
+          pip install --quiet "git+${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git@${GITHUB_SHA}"
+        else
+          pip install --quiet "${{ inputs.install-spec }}"
+        fi
+        skillscan --version
+    - name: Scan
+      shell: bash
+      env:
+        SKILLSCAN_OUTPUT: 'skillscan-report'
+      run: |
+        set +e
+        args=(scan "${{ inputs.path }}" --fail-on "${{ inputs.fail-on }}"
+              --json --sarif --markdown -o . ${{ inputs.extra-args }})
+        if [ -n "${{ inputs.category }}" ]; then
+          IFS=',' read -ra cats <<< "${{ inputs.category }}"
+          for c in "${cats[@]}"; do args+=(--category "$c"); done
+        fi
+        skillscan "${args[@]}" | tee skillscan-report.txt
+        code=${PIPESTATUS[0]}
+        if [ "$code" -eq 2 ]; then
+          echo ':x: **skillscan** found signals at or above `${{ inputs.fail-on }}`. See the annotations.' >> "$GITHUB_STEP_SUMMARY"
+        elif [ "$code" -eq 0 ]; then
+          echo ':white_check_mark: **skillscan** passed the `${{ inputs.fail-on }}` gate.' >> "$GITHUB_STEP_SUMMARY"
+        fi
+        exit "$code"
+    - name: Upload reports
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: skillscan-reports
+        path: |
+          skillscan-report.json
+          skillscan-report.sarif
+          skillscan-report.md
+          skillscan-report.txt

@@ -1,0 +1,13 @@
+- id: skillscan
+  name: skillscan - scan agent skill bundles
+  entry: skillscan scan . --fail-on high --quiet
+  language: python
+  pass_filenames: false
+  always_run: true
+  description: Static risk scan of SKILL.md bundles (prompt injection, dangerous ops).
+- id: skillscan-paths
+  name: skillscan - scan changed skill files only
+  entry: skillscan scan
+  language: python
+  files: ^(.*SKILL\.md|skills/.*|plugins/.*)$
+  description: Scans the directory of each changed skill file.

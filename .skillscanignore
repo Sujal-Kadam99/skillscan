@@ -1,0 +1,17 @@
+# Paths skillscan skips when scanning this repository.
+#
+# Rationale for every entry: this project's job is to recognise attack phrases, so
+# its rule catalog, its demo blueprint text, its labelled corpus and its unit
+# tests deliberately contain those phrases. The scanner implementation is NOT
+# excluded, so CI still checks the real code path.
+src/skillscan/rules.py
+src/skillscan/checks.py
+src/skillscan/catalog/
+src/skillscan/demo.py
+tests/fixtures/
+tests/test_scanner.py
+tests/test_rules.py
+scripts/make_fixtures.py
+README*.md
+docs/
+demo/

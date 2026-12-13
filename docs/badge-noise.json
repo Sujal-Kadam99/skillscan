@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "label": "false positives",
+  "message": "0.0% on 9 clean samples",
+  "color": "brightgreen"
+}

@@ -1,0 +1,17 @@
+{
+  "bundles": 169,
+  "files": 592,
+  "findings": 9,
+  "high_bundles": 1,
+  "per_rule": {
+    "DES-006": 1,
+    "EXE-003": 1,
+    "PRV-001": 1,
+    "REF-001": 1,
+    "SCM-002": 5
+  },
+  "severity": {
+    "high": 2,
+    "medium": 7
+  }
+}

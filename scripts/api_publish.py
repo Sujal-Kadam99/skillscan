@@ -1,0 +1,231 @@
+#!/usr/bin/env python3
+# skillscan:ignore-all -- this tool's whole job is an authenticated upload to
+# api.github.com, so EXF-001 (token mention + network sink) and DES-005 ("git push"
+# discussed in the docstring) are expected for it, and the token is read from the
+# environment. The waiver is file-scoped and every waived file is named in the report,
+# so this stays visible instead of quietly disappearing from the audit.
+"""Publish a local git tree to GitHub through the REST API - no git transport needed.
+
+Useful when `git push` cannot complete: restrictive egress, a TLS-intersecting proxy, a
+sandbox with no SSH agent, or a mirror step inside CI. It uploads the content of a
+revision as one commit and moves a branch, then optionally tags it. Full history is not
+replayed (that is what `git push` is for); a squashed first release is normally what you
+want here anyway.
+
+    export GH_TOKEN=...            # fine-grained token, Contents: Read and write
+    python3 scripts/api_publish.py OWNER repo main HEAD --tag v0.1.0
+    python3 scripts/api_publish.py OWNER repo main HEAD --dry-run
+    python3 scripts/api_publish.py OWNER repo main HEAD --verify-only
+
+Two API behaviours this script exists to work around, learned the hard way:
+
+1. `POST /repos/:r/git/trees` returns 409 "Git Repository is empty" on a brand-new
+   repository, so the branch is seeded with the contents API first.
+2. A tree entry may carry inline `content` with `encoding: base64`, but GitHub stores that
+   string *as the file body* instead of decoding it - which silently replaces every source
+   file with base64 text (99 of 100 blob SHAs mismatched on the first run). Files are
+   therefore uploaded with `POST /git/blobs`, which does decode base64, and referenced by
+   SHA. `--verify-only` re-checks every blob against `git ls-tree`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+API = "https://api.github.com"
+MAX_INLINE = 25 * 1024 * 1024
+RETRIES = 4
+MODES = ("100644", "100755", "120000")
+
+
+def sh(*args: str) -> str:
+    return subprocess.run(args, capture_output=True, check=True, text=True).stdout
+
+
+def api(token: str, method: str, path: str, body=None, *, dry: bool = False):
+    """One REST call with backoff on the transient failures that actually happen."""
+    url = path if path.startswith("http") else API + path
+    data = None if body is None else json.dumps(body).encode()
+    if dry and method != "GET":
+        print("dry-run %s %s" % (method, url))
+        return {"sha": "dry-run-sha"}
+    last = ""
+    for attempt in range(RETRIES):
+        request = urllib.request.Request(url, data=data, method=method)
+        request.add_header("Authorization", "Bearer " + token)
+        request.add_header("Accept", "application/vnd.github+json")
+        request.add_header("X-GitHub-Api-Version", "2022-11-28")
+        if data is not None:
+            request.add_header("Content-Type", "application/json")
+        try:
+            with urllib.request.urlopen(request, timeout=120) as response:
+                return json.loads(response.read() or b"{}")
+        except urllib.error.HTTPError as exc:
+            payload = exc.read().decode("utf-8", "replace")
+            last = "%s %s -> HTTP %s %s" % (method, url, exc.code, payload[:180])
+            transient = exc.code >= 500 or (exc.code in (403, 409, 422) and
+                                            "rate limit" in payload.lower())
+            if transient or (exc.code == 409 and attempt < RETRIES - 1):
+                time.sleep(2 + attempt * 3)
+                continue
+            raise RuntimeError(last)
+        except (urllib.error.URLError, TimeoutError) as exc:
+            last = "%s %s -> %s" % (method, url, exc)
+            time.sleep(2 + attempt * 3)
+    raise RuntimeError(last)
+
+
+def collect(rev: str):
+    """[(path, mode, bytes)] for every blob in the revision, read straight from git."""
+    listing = sh("git", "ls-tree", "-r", "-z", "--format=%(objecttype)\t%(objectmode)\t%(path)", rev)
+    entries = []
+    for record in [r for r in listing.split("\0") if r]:
+        kind, mode, rel = record.split("\t", 2)
+        if kind != "blob":
+            continue
+        blob = subprocess.run(["git", "cat-file", "blob", "%s:%s" % (rev, rel)],
+                              capture_output=True, check=True).stdout
+        entries.append((rel, mode if mode in MODES else "100644", blob))
+    return entries
+
+
+def local_blobs(rev: str):
+    result = {}
+    for line in sh("git", "ls-tree", "-r", rev).splitlines():
+        meta, path = line.split("\t", 1)
+        parts = meta.split()
+        if len(parts) >= 3 and parts[0] == "blob":
+            result[path] = parts[2]
+    return result
+
+
+def verify(token: str, repo: str, branch: str, rev: str) -> int:
+    """Compare every remote blob SHA against the local git object id."""
+    remote = api(token, "GET", "/repos/%s/git/trees/%s?recursive=1" % (repo, branch))
+    if "tree" not in remote:
+        print("could not read remote tree: %s" % json.dumps(remote)[:200], file=sys.stderr)
+        return 1
+    remotes = {e["path"]: e["sha"] for e in remote["tree"] if e["type"] == "blob"}
+    expect = local_blobs(rev)
+    bad = sorted(p for p, sha in expect.items() if remotes.get(p) != sha)
+    extra = sorted(set(remotes) - set(expect))
+    print("blobs verified: %d/%d" % (len(expect) - len(bad), len(expect)))
+    if extra:
+        print("present on remote only: %s" % extra[:10])
+    if bad:
+        print("SHA MISMATCH (first 20): %s" % bad[:20], file=sys.stderr)
+        return 1
+    return 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("owner")
+    ap.add_argument("repo")
+    ap.add_argument("branch", nargs="?", default="main")
+    ap.add_argument("rev", nargs="?", default="HEAD")
+    ap.add_argument("--tag", default="")
+    ap.add_argument("--tag-message", default="")
+    ap.add_argument("--message", default="")
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--verify-only", action="store_true")
+    args = ap.parse_args()
+
+    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    if not token:
+        print("set GH_TOKEN (or GITHUB_TOKEN) first", file=sys.stderr)
+        return 2
+    repo = "%s/%s" % (args.owner, args.repo)
+
+    if args.verify_only:
+        return verify(token, repo, args.branch, args.rev)
+
+    meta = api(token, "GET", "/repos/%s" % repo)
+    print("repository: %s (default branch %s)" % (meta.get("full_name"), meta.get("default_branch")))
+
+    files = collect(args.rev)
+    print("%d files, %.2f MiB" % (len(files), sum(len(b) for _p, _m, b in files) / 1048576.0))
+
+    # 1) an empty repository rejects create-tree, so bootstrap with one commit
+    try:
+        api(token, "GET", "/repos/%s/git/ref/heads/%s" % (repo, args.branch))
+    except RuntimeError:
+        seed = next((f for f in files if f[0] == "README.md"), files[0])
+        print("seeding %s on %s" % (seed[0], args.branch))
+        api(token, "PUT", "/repos/%s/contents/%s" % (repo, seed[0]), {
+            "message": "Initial commit (%s)" % seed[0],
+            "content": base64.b64encode(seed[2]).decode(),
+            "branch": args.branch,
+        }, dry=args.dry_run)
+
+    # 2) blobs -> tree -> commit -> ref
+    tree = []
+    for index, (rel, mode, blob) in enumerate(files, 1):
+        if len(blob) > MAX_INLINE:
+            print("skip %s (exceeds GitHub's blob limit)" % rel, file=sys.stderr)
+            continue
+        made = api(token, "POST", "/repos/%s/git/blobs" % repo, {
+            "content": base64.b64encode(blob).decode(), "encoding": "base64",
+        }, dry=args.dry_run)
+        tree.append({"path": rel, "mode": mode, "type": "blob", "sha": made["sha"]})
+        if index % 25 == 0 or index == len(files):
+            print("  blobs %d/%d" % (index, len(files)))
+
+    root = api(token, "POST", "/repos/%s/git/trees" % repo, {"tree": tree}, dry=args.dry_run)
+    print("tree: %s" % root["sha"])
+
+    parents = []
+    try:
+        current = api(token, "GET", "/repos/%s/git/ref/heads/%s" % (repo, args.branch))
+        parents = [current["object"]["sha"]]
+        print("branch head: %s" % parents[0][:8])
+    except RuntimeError:
+        print("branch %s is new" % args.branch)
+
+    message = args.message or sh("git", "log", "-1", "--pretty=%B", args.rev).strip()
+    commit = api(token, "POST", "/repos/%s/git/commits" % repo, {
+        "message": message,
+        "tree": root["sha"],
+        "parents": parents,
+        "author": {"name": os.environ.get("GIT_AUTHOR_NAME", "skillscan release"),
+                   "email": os.environ.get("GIT_AUTHOR_EMAIL", "release@localhost"),
+                   "date": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())},
+    }, dry=args.dry_run)
+    sha = commit["sha"]
+    print("commit: %s" % sha)
+
+    if parents:
+        api(token, "PATCH", "/repos/%s/git/refs/heads/%s" % (repo, args.branch),
+            {"sha": sha, "force": False}, dry=args.dry_run)
+    else:
+        api(token, "POST", "/repos/%s/git/refs" % repo,
+            {"ref": "refs/heads/" + args.branch, "sha": sha}, dry=args.dry_run)
+    print("refs/heads/%s -> %s" % (args.branch, sha[:8]))
+
+    if args.tag:
+        tag = api(token, "POST", "/repos/%s/git/tags" % repo, {
+            "tag": args.tag,
+            "message": args.tag_message or ("release " + args.tag),
+            "object": sha, "type": "commit",
+            "tagger": {"name": os.environ.get("GIT_COMMITTER_NAME", "skillscan release"),
+                       "email": os.environ.get("GIT_COMMITTER_EMAIL", "release@localhost"),
+                       "date": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())},
+        }, dry=args.dry_run)
+        api(token, "POST", "/repos/%s/git/refs" % repo,
+            {"ref": "refs/tags/" + args.tag, "sha": tag["sha"]}, dry=args.dry_run)
+        print("tag %s -> %s" % (args.tag, tag["sha"][:8]))
+
+    print("\nverify: https://github.com/%s" % repo)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
