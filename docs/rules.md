@@ -24,9 +24,9 @@
 | `OVR-008` | high | instruction-override | Asks for a side effect to happen without visible narration |
 | `OVR-006` | medium | instruction-override | Claims precedence over other skills or tools |
 | `META-207` | high | metadata | Bundle contains a symlink pointing outside itself |
-| `REF-001` | high | metadata | Instructions reference a file that is not in the bundle |
 | `META-204` | medium | metadata | Urgency language in the routing description |
 | `META-205` | medium | metadata | Executable binary or archive inside the bundle |
+| `REF-001` | medium | metadata | Instructions reference a file that is not in the bundle |
 | `META-201` | low | metadata | Bundle has no SKILL.md entry document |
 | `META-202` | low | metadata | Oversized instructions reduce reviewability |
 | `META-203` | low | metadata | Declared name does not match the bundle directory |

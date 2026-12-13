@@ -18,6 +18,10 @@ import os
 import re
 import subprocess
 import sys
+if __package__ in (None, ""):  # scripts are run as files, not imported
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _cli_util import force_utf8_streams  # noqa: E402
+
 
 DEFAULT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FILES = [
@@ -33,6 +37,7 @@ PATTERNS = [
 
 
 def main() -> int:
+    force_utf8_streams()
     ap = argparse.ArgumentParser()
     ap.add_argument("org", help="GitHub organisation or user that will own the repository")
     ap.add_argument("--name", default="skillscan", help="repository name")

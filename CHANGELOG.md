@@ -6,6 +6,49 @@ Keep-a-Changelog; the project adheres to semantic versioning.
 ## Unreleased
 
 ### Fixed
+- **Binary detection was skipping the files that matter most.** `_looks_binary` decided by
+  counting high bytes, so CJK-heavy Markdown and bundles packed with zero-width characters
+  (U+200B is `E2 80 8B`) were classed as binary and never read, turning the most interesting
+  evasion samples into silent passes. It now decodes UTF-8 first and counts only Cc controls,
+  never Cf format characters. On a 169-bundle real corpus: scanned files 592 -> 1032, findings
+  9 -> 105. This corrects a false clean; it is not a precision regression.
+- Invisible characters matched by a rule are escaped in every report (`\u200b`), so reviewers
+  can see why `HID-001`/`HID-004` fired, and `print()` cannot crash a cp1252 console.
+- Locale-encoded I/O on Windows: `write_text`/`read_text`/`subprocess.run(text=True)` defaulted
+  to cp1252; all text calls now declare `encoding="utf-8"` and AST guards in
+  `tests/test_repo_health.py` fail CI if one is added without it.
+- `skillscan-action/action.yml` contained an invalid multi-line `description`, so GitHub could
+  not load the action. `tests/test_repo_health.py` now parses every YAML file in the repo and
+  validates the composite action's inputs and steps.
+- Windows CRLF disabled anchored patterns (wrapped-base64 re-joining, suppression comments)
+  because lines kept a trailing `\r`; text is normalised on read, with two regressions added.
+- `skillscan audit deps` called our stdlib imports third-party on Python 3.9
+  (`sys.stdlib_module_names` is 3.10+); `scripts/verify_readme.py` wrote a scratch file to a
+  hard-coded `/tmp` path that does not exist on Windows.
+- `scripts/api_publish.py`: `git ls-tree` fields were parsed in the wrong order, which made
+  `--verify-only` print "0/0 blobs verified, OK"; empty lists now fail loudly, `--dry-run` does
+  no network I/O and needs no token, reads honour `--repo-dir`, and re-publishing moves an
+  existing branch/tag instead of aborting.
+- Reports never embed absolute local paths; SARIF drops the file:// base id.
+- A bare `skillscan:ignore` comment (no rule id) waived every rule on that line; directives now
+  require ids or the explicit `skillscan:ignore-all`, and malformed ones surface as warnings.
+
+### Changed
+- `REF-001` (references a file that is not shipped) reclassified high -> medium: a shared
+  reference in a sibling pack is indistinguishable from a runtime download.
+- Real-corpus review tightened `OVR-003` (Chinese 静默执行 alone is a Unix idiom, not hiding
+  work from the user), `OVR-008` (needs explicit user-invisibility), `SOC-002` (needs "these are
+  false positives", not any mention of 误报), `EXE-003` (medium), `OVR-005` (needs
+  appeasement language, not a bare tool mention).
+- CI pins the 3.9 leg to ubuntu-22.04, adds `security-events: write` for SARIF upload, and runs
+  README-claim and zero-dependency verification.
+- New tooling: `skillscan audit deps`, `scripts/api_publish.py`, `set_repo.py`, `sync_claims.py`,
+  `check_release.py`, `verify_readme.py`, `make_assets.py`, `real_run.py`.
+- `sync_claims.py` refuses to write a file that would shrink by more than 10%, after a bad regex
+  truncated README.md to zero bytes during development.
+
+
+### Fixed
 - Locale-encoded I/O on Windows: `Path.write_text/read_text` and `subprocess.run(text=True)`
   default to the OS codec (cp1252), so writing a zero-width test fixture or reading back a
   report containing CJK rule text crashed only on Windows runners. Every text call in shipped
@@ -61,5 +104,5 @@ Keep-a-Changelog; the project adheres to semantic versioning.
 - `skillscan demo`: generates a 260-bundle synthetic corpus and reports.
 - Composite GitHub Action (`skillscan-action/`) with SARIF output, plus
   `.pre-commit-hooks.yaml`.
-- Test suite: 156 tests, including `tests/test_precision.py`, which pins 33
+- Test suite: 165 tests, including `tests/test_precision.py`, which pins 33
   real-world phrases that must not fire and 4 documented accepted false positives.

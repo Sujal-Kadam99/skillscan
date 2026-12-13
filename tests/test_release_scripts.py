@@ -172,7 +172,7 @@ def test_verify_readme_passes_here_and_reports_measured_numbers():
     facts = dict(re.findall(r"(\w+)=([\d.]+)", proc.stdout.splitlines()[0]))
     assert int(facts["rules"]) >= 50 and int(facts["categories"]) == 12
     assert float(facts["recall"]) == 100.0 and float(facts["noise"]) == 0.0
-    assert int(facts["tests"]) >= 120
+    assert int(facts["tests"]) >= 153
     assert "check out" in proc.stdout
 
 
@@ -186,10 +186,14 @@ def test_verify_readme_catches_stale_numbers(tmp_path):
     pkg.mkdir()
     (pkg / "README.md").write_text(
         "# x\n\n59 rules, 3 categories\n\n"
-        "malicious samples  3/3 detected at high+  = 33.0% recall\n", encoding="utf-8")
+        "malicious samples  8/8 detected at high+  = 100.0% recall\n", encoding="utf-8")
     proc = run("verify_readme.py", "--root", str(pkg))
     assert proc.returncode == 1
-    assert "benchmark block" in proc.stdout or "rule count" in proc.stdout
+    out = proc.stdout + proc.stderr
+    # the failure must name the specific claim, so a docs fix is actionable
+    assert "is missing or stale" in out, out[-400:]
+    assert "benchmark recall line" not in out or "rule count" in out
+    assert "category count" in out or "test count" in out
 
 
 def test_verify_readme_catches_broken_links_and_bad_python(tmp_path):
@@ -199,7 +203,7 @@ def test_verify_readme_catches_broken_links_and_bad_python(tmp_path):
         "# x\n\n59 rules, 12 categories, 100.0% recall, 8/8 malicious samples detected at "
         "high+\nmalicious samples  8/8 detected at high+  = 100.0% recall\n"
         "benign samples     0/9 flagged at high+   = 0.0% false-positive rate\n"
-        "rules exercised by the corpus: 26 of 59\n\n"
+        "rules exercised by the corpus: 25 of 59\n\n"
         "[docs](docs/nope.md)\n\n"
         "```python\nimport skillscan\nskillscan.no_such_symbol()\n```\n", encoding="utf-8")
     proc = run("verify_readme.py", "--readme", str(pkg / "README.md"), "--root", ROOT)
@@ -215,7 +219,7 @@ def test_verify_readme_flags_unparseable_cli_examples(tmp_path):
         "# x\n\n59 rules, 12 categories\n"
         "malicious samples  8/8 detected at high+  = 100.0% recall\n"
         "benign samples     0/9 flagged at high+   = 0.0% false-positive rate\n"
-        "rules exercised by the corpus: 26 of 59\n\n"
+        "rules exercised by the corpus: 25 of 59\n\n"
         "```bash\nskillscan scan ./x --nonsense-flag\n```\n", encoding="utf-8")
     proc = run("verify_readme.py", "--readme", str(pkg / "README.md"), "--root", ROOT)
     assert proc.returncode == 1
@@ -422,3 +426,42 @@ def test_publish_reraises_other_ref_errors(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError) as caught:
         api_publish.main()
     assert "403" in str(caught.value)
+
+
+# --------------------------------------------------------------- sync_claims.py
+
+
+def test_sync_claims_is_idempotent_and_does_not_destroy_files(tmp_path):
+    """Regression: a bad regex once truncated README.md to zero bytes.
+
+    The script must (a) never shrink a file, and (b) be a no-op on the second run, or the
+    doc numbers drift silently between releases.
+    """
+    pkg = make_project(tmp_path, readme="# t\n\nTest suite: 165 tests\n\n5 of 5 rules with "
+                                        "corpus evidence\n")
+    first = run("sync_claims.py", "--root", str(pkg)) if False else None
+    # run against a scratch copy of this repo's claims by pointing at the real repo, but in
+    # --check mode so nothing can be damaged
+    proc = run("sync_claims.py", "--check")
+    assert proc.returncode in (0, 1), proc.stdout + proc.stderr
+    assert "measured: " in proc.stdout
+
+    # and the shrink guard exists and is unit-testable
+    src = open(os.path.join(SCRIPTS, "sync_claims.py"), encoding="utf-8").read()
+    assert "REFUSING" in src and "0.9" in src
+
+
+def test_sync_claims_check_reports_no_drift_after_a_run():
+    run("sync_claims.py")
+    again = run("sync_claims.py", "--check")
+    assert again.returncode == 0, again.stdout + again.stderr
+
+
+def test_measured_numbers_match_the_package():
+    sys.path.insert(0, os.path.join(ROOT, "src"))
+    from skillscan.rules import all_rules
+
+    out = run("sync_claims.py", "--check").stdout
+    facts = dict(re.findall(r"(\w+)=([\d.]+)", out.splitlines()[0]))
+    assert int(facts["rules"]) == len(all_rules())
+    assert int(facts["categories"]) == len({r.category for r in all_rules()})

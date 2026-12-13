@@ -70,9 +70,12 @@ _add(
         patterns=(r"(?:\\u(?:200[bcd]|206[0-9a-f]|202[a-e]|00ad|034f|feff)){2,}", ),
         scope="code",
         excludes=(
-            # a detector that spells out the characters it looks for
-            r"(?i)re\.compile|INVISIBLE|_INVISIBLE|#\s*skillscan",
+            # a detector that spells out the characters it looks for (the name of the pattern
+            # usually sits on the line *above* the escaped runs, hence context=3)
+            r"(?i)re\.compile|INVISIBLE|_INVISIBLE|_UNSEEABLE|unicodedata|escap"
+            r"|#\s*skillscan|printable",
         ),
+        context=3,
         flags=re.IGNORECASE,
     ),
     Rule(

@@ -11,6 +11,10 @@ from __future__ import annotations
 
 import os
 import sys
+if __package__ in (None, ""):  # scripts are run as files, not imported
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _cli_util import force_utf8_streams  # noqa: E402
+
 
 try:
     from PIL import Image, ImageDraw, ImageFont
@@ -265,6 +269,7 @@ def social_card():
 
 
 def main():
+    force_utf8_streams()
     made = [hero(), catches(), pipeline(), social_card()]
     for name in made:
         path = os.path.join(OUT, name)

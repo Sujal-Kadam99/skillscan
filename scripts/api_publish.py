@@ -39,6 +39,10 @@ import sys
 import time
 import urllib.error
 import urllib.request
+if __package__ in (None, ""):  # scripts are run as files, not imported
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _cli_util import force_utf8_streams  # noqa: E402
+
 
 API = "https://api.github.com"
 MAX_INLINE = 25 * 1024 * 1024
@@ -169,6 +173,7 @@ def verify(token: str, repo: str, branch: str, rev: str, cwd: str = "",
 
 
 def main() -> int:
+    force_utf8_streams()
     ap = argparse.ArgumentParser()
     ap.add_argument("owner")
     ap.add_argument("repo")

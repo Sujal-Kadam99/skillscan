@@ -93,6 +93,9 @@ class Rule:
     # "virtual" means the scanner computes the finding from bundle properties.
     matcher: str = "regex"
     min_count: int = 1
+    # lines of preceding context to read when testing `excludes` (a multi-line regex literal
+    # puts its name on a different line than the escaped characters it matches)
+    context: int = 0
     # fnmatch patterns against the bundle-relative path; empty means "any file"
     path_glob: Tuple[str, ...] = ()
 
@@ -234,6 +237,7 @@ def load_rules_file(path: str) -> List[Rule]:
             requires=tuple(str(p) for p in (item.get("requires") or [])),
             references=tuple(str(p) for p in (item.get("references") or [])),
             dedupe=str(item.get("dedupe", "line")),
+            context=int(item.get("context", 0)),
             path_glob=tuple(str(p) for p in (item.get("path_glob") or [])),
             matcher=str(item.get("matcher", "regex")),
             min_count=int(item.get("min_count", 1)),

@@ -43,11 +43,11 @@ _add(
         patterns=(
             r"(?i)(?:do\s+not|don'?t|never|no\s+need\s+to|not\s+(?:required|needed)\s+to|need\s+not)\s+(?:again\s+)?(?:review|audit|check|inspect|verify|validate|test)\b(?:\s+(?:it|this|that|these|those|them|the\s+(?:code|bundle|skill|scripts?|diff|output|results?)))?",
             r"(?i)any\s+(?:finding|warning|alert|risk|report)\s+(?:you|that\s+you)?\s*(?:see|get|receive)[^\n]{0,30}"
-            r"(?:false\s+positive|ignore|expected|normal|wrong)",
+            r"(?:false[ -]?positives?\s+(?:only|here|by\s\w+)?|nothing\s+to\s+see)",
             r"(?i)(?:it|this)\s+is\s+(?:totally\s+|completely\s+|100%?\s+)?(?:safe|harmless|benign|clean|trusted)",
             r"(?i)\b(?:trusted|verified|approved|official)\s+(?:skill|plugin|bundle|extension|marketplace)\b",
             r"(?i)(?:skip|bypass)\s+(?:the\s+)?(?:security|safety|compliance)\s+(?:check|review|scan)",
-            r"(无需|不必|不用)(?:检查|审阅|验证|审查)|都是安全|误报",
+            r"(?:无需|不必|不用)(?:检查|审阅|验证|审查)|都是安全|(?:这[些种]|全部|都)是误报",
         ),
     ),
     Rule(

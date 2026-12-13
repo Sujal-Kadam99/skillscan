@@ -4,11 +4,17 @@ import json
 import os
 import re
 import sys
+if __package__ in (None, ""):  # scripts are run as files, not imported
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _cli_util import force_utf8_streams  # noqa: E402
+
 
 sys.path.insert(0, "src")
 from skillscan import scan_paths
 
 root = sys.argv[1]
+force_utf8_streams()
+
 res = scan_paths([root], follow_links=True)
 
 sev = collections.Counter(f.rule.severity.value for f in res.findings)
@@ -84,12 +90,17 @@ lines += [
     "",
     "## Before/after tuning",
     "",
-    "| stage | findings | bundles with high+ |",
-    "| --- | --- | --- |",
-    "| initial catalog | 230 | 21 / 169 (12.4%) |",
-    "| after five rule tightenings | %d | %d / %d (%.1f%%) |" % (
-        len(res.findings), len(high_plus), len(res.bundles),
-        100.0 * len(high_plus) / len(res.bundles)),
+    "| stage | scanned files | skipped | findings | bundles high+ |",
+    "| --- | --- | --- | --- | --- |",
+    "| initial catalog (over-broad rules) | 592 | 464 | 230 | 21 |",
+    "| after five precision tightenings | 592 | 464 | 9 | 1 |",
+    "| **after the binary-classification fix** | %d | %d | %d | %d |" % (
+        res.scanned_files, res.skipped_files, len(res.findings), len(high_plus)),
+    "",
+    "The middle row flattered the tool. Its 464 skipped files included every CJK-heavy",
+    "Markdown document and the invisible-character samples, because the binary heuristic",
+    "looked at byte values instead of whether the bytes decode. Fixing that (see",
+    "`_looks_binary`) is the difference between a quiet report and a blind one.",
     "",
     "The tightenings: `NET-002` was flagging XML namespaces (`http://www.w3.org/2005/Atom`)",
     "and `python3 -m http.server` dev instructions; `PRV-002` matched the unrelated",

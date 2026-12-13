@@ -9,6 +9,10 @@ from __future__ import annotations
 import json
 import os
 import sys
+if __package__ in (None, ""):  # scripts are run as files, not imported
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _cli_util import force_utf8_streams  # noqa: E402
+
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 
@@ -20,6 +24,7 @@ MIN_RULE_COVERAGE = 20  # at least this many rules must have corpus evidence
 
 
 def main() -> int:
+    force_utf8_streams()
     outcome = run_benchmark()
     print(json.dumps({k: outcome[k] for k in
                       ("rules_total", "rules_with_evidence", "malicious", "benign")},

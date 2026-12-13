@@ -27,6 +27,10 @@ import os
 import subprocess
 import sys
 import tempfile
+if __package__ in (None, ""):  # scripts are run as files, not imported
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _cli_util import force_utf8_streams  # noqa: E402
+
 
 DEFAULT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ROOT = DEFAULT_ROOT
@@ -70,6 +74,9 @@ def measure() -> dict:
         total = sum(1 for line in collected.stdout.splitlines() if "::" in line)
     return {
         "rules": len(rules),
+        "m_samples": bench["malicious"]["samples"],
+        "b_samples": bench["benign"]["samples"],
+        "b_flagged": bench["benign"]["flagged"],
         "categories": len({r.category for r in rules}),
         "tests": total,
         "recall": bench["malicious"]["recall_pct"],
@@ -81,29 +88,32 @@ def measure() -> dict:
 
 
 def check_numbers(md: str, facts: dict, problems: list) -> None:
-    corpus = "malicious samples  %d/%d detected at high+  = %s%% recall" % (
-        facts["malicious_samples"], facts["malicious_samples"], facts["recall"])
-    if corpus not in md:
-        problems.append("benchmark block does not match `skillscan benchmark` output "
-                        "(expected the line: %r)" % corpus)
-    if "benign samples     0/%d flagged at high+   = %s%% false-positive rate" % (
-            facts["benign_samples"], facts["noise"]) not in md:
-        problems.append("benchmark noise line does not match the measured value")
-    if "rules exercised by the corpus: %d of %d" % (facts["evidence"], facts["rules"]) not in md:
-        problems.append("rules-with-evidence line is stale (measured %d of %d)"
-                        % (facts["evidence"], facts["rules"]))
-    tests_claims = re.findall(r"(\d+) tests?\b", md)
-    if facts["tests"] and str(facts["tests"]) not in tests_claims:
-        problems.append("README never states the real test count (%d); found claims %s"
-                        % (facts["tests"], sorted(set(tests_claims))))
-    if "%d rules" % facts["rules"] not in md:
-        problems.append("README never states the rule count as '%d rules'" % facts["rules"])
-    if "%d rules" % facts["rules"] not in md:
-        problems.append("README never states the rule count as '%d rules'" % facts["rules"])
-    if "**%d**" % facts["rules"] not in md and "%d rules" % facts["rules"] not in md:
-        problems.append("README rule-count claim does not match catalog (%d)" % facts["rules"])
-    if "12 categories" not in md or facts["categories"] != 12:
-        problems.append("category count claim (12) disagrees with catalog (%d)" % facts["categories"])
+    """Every number the README quotes must equal what we just measured.
+
+    Only exact phrases that appear in docs are asserted, and each failure names its own
+    claim, so the message is actionable instead of a guess.
+    """
+    expected = [
+        ("benchmark recall line",
+         "malicious samples  %d/%d detected at high+  = %s%% recall"
+         % (facts["m_samples"], facts["m_samples"], facts["recall"])),
+        ("benchmark noise line",
+         "benign samples     %d/%d flagged at high+   = %s%% false-positive rate"
+         % (facts["b_flagged"], facts["b_samples"], facts["noise"])),
+        ("rules-with-evidence line",
+         "rules exercised by the corpus: %d of %d" % (facts["evidence"], facts["rules"])),
+        ("rule count", "%d rules" % facts["rules"]),
+        ("category count", "%d categories" % facts["categories"]),
+        ("test count", "%d tests" % facts["tests"]),
+    ]
+    for label, phrase in expected:
+        if phrase not in md:
+            problems.append("%s is missing or stale; expected exactly %r" % (label, phrase))
+    stale = [m for m in re.findall(r"(\d+) (?:rules|tests)", md) if m not in
+             (str(facts["rules"]), str(facts["tests"]))]
+    if stale:
+        problems.append("README contains other rule/test counts %s (measured: %s rules, "
+                        "%s tests)" % (sorted(set(stale)), facts["rules"], facts["tests"]))
 
 
 def check_links(md: str, problems: list, placeholders: list, pending: list) -> None:
@@ -236,6 +246,7 @@ def check_cli(argument_line: str, problems: list, run_it: bool) -> None:
 
 
 def main() -> int:
+    force_utf8_streams()
     ap = argparse.ArgumentParser()
     ap.add_argument("--readme", default=None)
     ap.add_argument("--root", default=DEFAULT_ROOT, help="project to verify")

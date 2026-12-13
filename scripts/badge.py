@@ -8,6 +8,10 @@ from __future__ import annotations
 import json
 import os
 import sys
+if __package__ in (None, ""):  # scripts are run as files, not imported
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _cli_util import force_utf8_streams  # noqa: E402
+
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 
@@ -21,6 +25,7 @@ def badge(label: str, message: str, status: str) -> dict:
 
 
 def main() -> int:
+    force_utf8_streams()
     out = run_benchmark()
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     docs = os.path.join(here, "docs")

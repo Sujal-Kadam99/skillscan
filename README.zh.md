@@ -7,7 +7,7 @@
 [![检出率](https://img.shields.io/badge/detection-100%25%20on%208%20samples-brightgreen)](#你能自己复现的那些数字)
 [![误报率](https://img.shields.io/badge/false%20positives-0%25%20on%209%20clean%20samples-brightgreen)](#你能自己复现的那些数字)
 [![规则 59](https://img.shields.io/badge/rules-59-orange)](docs/rules.md)
-[![测试 108](https://img.shields.io/badge/tests-156%20passing-brightgreen)](tests)
+[![测试 108](https://img.shields.io/badge/tests-165%20passing-brightgreen)](tests)
 [![依赖 0](https://img.shields.io/badge/dependencies-0-brightgreen)](#install)
 [![MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
@@ -84,18 +84,26 @@ PYTHONPATH=src python3 -m skillscan scan ./skills   # 或者不装，直接在�
 $ skillscan benchmark
 malicious samples  8/8 detected at high+  = 100.0% recall
 benign samples     0/9 flagged at high+   = 0.0% false-positive rate
-rules exercised by the corpus: 26 of 59
+rules exercised by the corpus: 25 of 59
 ```
 
 **这两数的边界，必须先说清楚：**
 
 * 语料（`tests/fixtures/`）**与规则同期由本项目编写**，所以 100% 是「规则确实命中它声称命中的形状」
   这一**覆盖度**结论，**不是**野外检出率。
-* 59 条规则里只有 26 条有语料证据，其余仅由单元测试覆盖。
-* **精确率是用真实技能包调出来的。** 对本机已安装的 169 个生产技能包（592 个文本文件，覆盖科研、招聘、法务、
-  电商运营、数据分析；未获同意不公开厂商名）初版跑出 **230 条 / 21 个包**；收紧 5 条过宽规则后为
-  **9 条、仅 1 个包达 `high`、无 `critical`**。完整判定与理由见 [`docs/real-run.md`](docs/real-run.md)。
-* 那 5 条误报全部固化为回归用例：[`tests/test_precision.py`](tests/test_precision.py) 钉住
+* 59 条规则里只有 25 条有语料证据，其余仅由单元测试覆盖。
+* **精确率是用真实技能包调出来的，而这轮调优暴露了一次「假干净」。**
+  本机 169 个已安装生产技能包（覆盖科研、招聘、法务、电商运营、数据分析；未获同意不公开厂商名）首轮扫出
+  **230 条 / 21 个包**；收紧 5 条过宽规则（`NET-002` 误报 XML 命名空间与 `python3 -m http.server`、
+  `PRV-002` 误报无关参数 `--k 3`、`SEC-005` 误报 `print(f"{key}=…")`、`SOC-002` 误报「官方来源说明」、
+  `EXE-003` 误报短内联自检）后降到 **9 条 / 1 个包 high+**——但这个数字偏乐观：Windows CI 因写不出零宽
+  夹具而失败，追查到二进制判定只看字节取值，于是**以中文为主的 Markdown、以及塞满不可见字符的样本
+  （恰恰是最该读的文件）被当成二进制跳过**。该目录实际读取文件数从 592 升到 1032（跳过 464 → 24），
+  诚实且校准后的结果是 **105 条、12 个包 high+、3 条 critical**；`REF-001` 同时由 high 降为 medium，
+  因为「引用同族另一包的共享文件」与「运行时下载」在静态扫描下无法区分。
+  请把此前的「9 条」读作被覆盖率 bug 粉饰过的结果，把现在这组当作基线。匿名报告见
+  [`docs/real-run.md`](docs/real-run.md)。
+* 上述误报类别全部固化为回归用例：[`tests/test_precision.py`](tests/test_precision.py) 钉住
   **33 条绝不应触发**的真实表述，并显式记录 **4 条我们有意保留**的误报及原因（压掉它们会同时压掉真攻击）。
 * **报告为空不等于安全。** 正则不理解意图；把 `--fail-on high` 当下限，而不是上限。真正的二道防线仍是
   运行期隔离（沙箱、审批提示、最小权限凭据）。
@@ -172,7 +180,7 @@ skillscan 2 findings (critical 0, high 0) across 1 of 1 bundles
 * `skillscan audit deps` —— 用 AST 证明包内没有第三方导入（README 的「零依赖」不是靠人记得检查）。
 * `scripts/check_quality.py` —— 语料检出率与误报率的回归闸门。
 * `scripts/verify_readme.py` —— 逐条核对 README 里的数字、链接、Python 示例与命令行，
-  不通过就退出码 1。上面那三个数字都是**测出来的**：115 个测试、59 条规则、12 类、26/59 语料覆盖。
+  不通过就退出码 1。上面那三个数字都是**测出来的**：115 个测试、59 条规则、12 类、25/59 语料覆盖。
 
 ## 参与
 

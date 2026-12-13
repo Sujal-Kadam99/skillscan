@@ -259,3 +259,21 @@ def test_sarif_upload_job_has_the_required_permission():
     assert any("upload-sarif" in s for s in steps), steps
     perms = smoke.get("permissions") or {}
     assert perms.get("security-events") == "write", perms
+
+
+def test_printing_scripts_configure_utf8_streams():
+    """shares scripts/_cli_util.py instead of copying the snippet eight times."""
+    """Every CLI entry point that can echo scanned text must set its own stream encoding.
+
+    Reports and rule text contain non-ASCII (and deliberately invisible characters). On
+    Windows the default codec is cp1252, so `print()` raised UnicodeEncodeError inside a
+    passing check on CI. `src/skillscan/cli.py` handled it; the helper scripts did not.
+    """
+    offenders = []
+    for path in sorted(glob.glob(os.path.join(ROOT, "scripts", "*.py"))):
+        text = open(path, encoding="utf-8").read()
+        if "__main__" not in text or "print(" not in text:
+            continue
+        if "force_utf8_streams" not in text:
+            offenders.append(os.path.basename(path))
+    assert offenders == [], "scripts that print without UTF-8 stream setup: " + ", ".join(offenders)

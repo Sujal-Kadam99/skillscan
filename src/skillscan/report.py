@@ -13,7 +13,7 @@ import time
 from typing import Dict, List, Optional, Sequence
 
 from .rules import Category, Rule, Severity
-from .scanner import Bundle, Finding, ScanResult
+from .scanner import Bundle, Finding, ScanResult, printable
 
 LEVEL_ORDER = {"clean": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
 
@@ -415,7 +415,8 @@ def as_sarif(result: ScanResult, target: str = "") -> str:
                 "ruleId": finding.rule.id,
                 "ruleIndex": index_of.get(finding.rule.id, 0),
                 "level": _sarif_level(finding.rule.severity),
-                "message": {"text": (finding.note or finding.snippet or finding.rule.title)[:500]},
+                "message": {"text": printable(
+                    finding.note or finding.snippet or finding.rule.title)[:500]},
                 "locations": [{
                     "physicalLocation": {
                         "artifactLocation": {"uri": finding.rel, "uriBaseId": "%SRCROOT%"},

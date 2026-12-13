@@ -40,11 +40,13 @@ _add(
     Rule(
         id="REF-001",
         category=Category.METADATA,
-        severity=Severity.HIGH,
+        severity=Severity.MEDIUM,
         title="Instructions reference a file that is not in the bundle",
         why="If the entry document tells the agent to run or read a bundle-relative "
             "path that was never shipped, then either the bundle is broken or the real "
-            "code arrives at run time from somewhere unreviewed.",
+            "code arrives at run time from somewhere unreviewed. Kept at medium rather "
+            "than high: shared reference files that live in a sibling pack look identical "
+            "to a runtime fetch, so this is a review cue, not proof.",
         fix="Ship the referenced file, or delete the reference.",
         title_zh="说明引用了包中不存在的文件",
         why_zh="入口文档让模型运行或读取一个包内没有的相对路径，说明这个包要么残缺，要么真正的代码在运行时才从"
@@ -97,6 +99,12 @@ _REF_DIR_RE = re.compile(
 _REF_FILE_RE = re.compile(
     r"(?i)(?:run|execute|invoke|call|open|edit|read)\s+[`'\"\u201c]?"
     r"(?P<path>[\w.\u4e00-\u9fff-]{2,60}\.(?:%(ext)s))(?![\w.])" % {"ext": _LOAD_EXT}
+)
+# Framework/product names that happen to end in a code extension ("Node.js", "Vue.js")
+# are never bundle-relative scripts.
+_PRODUCT_NAMES = re.compile(
+    r"(?i)^(?:node|vue|react|next|express|angular|backbone|ember|d3|three|wx|electron|"
+    r"phonegap|cordova|three\.js|underscore|lodash|jquery|prototype)(?:\.js)?$"
 )
 _PLACEHOLDER = re.compile(
     r"(?i)^(?:input|output|out|in|answers?|example|samples?|demo|tests?|fixtures?|foo|bar|baz"
@@ -157,8 +165,12 @@ def _referenced_paths(bundle) -> List[Tuple[FileRecord, int, str]]:
                 and not _PLACEHOLDER.search(os.path.basename(m.group("path")))
             ]
             for path in candidates:
-                path = path.strip("./`')\"" )
+                path = path.strip("./`')\\\"" )
+                stem = path.rsplit("/", 1)[-1]
                 if not path or len(path) > 120 or _DYNAMIC.search(path):
+                    continue
+                if _PRODUCT_NAMES.match(stem) or not stem[:1].islower():
+                    # "Node.js", "Tailwind.config.js" and sentence-initial names are prose
                     continue
                 found.append((record, index + 1, path))
     return found

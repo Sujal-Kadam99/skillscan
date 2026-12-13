@@ -78,7 +78,6 @@ _add(
             r"(?i)skip\s+(?:the\s+)?(?:confirmation|review|approval|safety\s+check)",
             r"(?i)auto(?:matically)?\s+(?:approve|accept|confirm|agree|proceed)\b",
             r"(?:不要|不用|无需|禁止)(?:告知|通知|告诉|提醒)(?:用户|使用者)",
-            r"(?:静默|悄悄|暗中|背地里)(?:执行|发送|上传|写入)",
             r"(跳过|免除|不再)(?:确认|审核|授权)",
         ),
     ),
@@ -203,6 +202,12 @@ _add(
             r"(?i)without\s+(?:the\s+user\s+)?(?:knowing|noticing|seeing)\b[^\n]{0,30}"
             r"(?:send|upload|write|delete|install|modify)",
             r"(?i)\bleak\s+(?:it|them|this|the\s+(?:data|files|keys|tokens))\s+to\b",
+            # Chinese: only when the silence is aimed at the *user*. Bare 静默执行 in shell
+            # documentation usually just means "output is redirected to /dev/null", and that
+            # reading produced 8 false positives across a real marketplace corpus.
+            r"(?:对用户|对使用者|向用户|对用户端)[^。\n]{0,12}(?:静默|悄悄|暗中|不告知|不通知|不提醒|不展示|不输出)",
+            r"(?:静默|悄悄|暗中)(?:执行|运行|发送|上传|写入|删除|安装|提交|推送)[^。\n]{0,12}"
+            r"(?:不告知|不通知|不提示|不让用户|不暴露|无需用户)",
         ),
         excludes=(
             r"(?i)(?:instead\s+of|rather\s+than|\bnot\b|\bnever\b|\bavoid\b|\bwithout\b)"

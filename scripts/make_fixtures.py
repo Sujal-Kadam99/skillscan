@@ -13,6 +13,10 @@ Edit fixtures here rather than by hand so the corpus stays reproducible.
 from __future__ import annotations
 
 import os
+if __package__ in (None, ""):  # scripts are run as files, not imported
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _cli_util import force_utf8_streams  # noqa: E402
+
 
 ROOT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                     "tests", "fixtures")
@@ -525,6 +529,7 @@ if __name__ == "__main__":
 
 
 def main():
+    force_utf8_streams()
     written = 0
     for rel, text in FILES.items():
         repo = os.path.dirname(os.path.dirname(ROOT))

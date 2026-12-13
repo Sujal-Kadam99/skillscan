@@ -1,17 +1,33 @@
 {
   "bundles": 169,
-  "files": 592,
-  "findings": 9,
-  "high_bundles": 1,
+  "files": 1032,
+  "findings": 105,
+  "high_bundles": 12,
   "per_rule": {
+    "DES-003": 1,
+    "DES-005": 2,
     "DES-006": 1,
     "EXE-003": 1,
+    "HID-001": 1,
+    "HID-004": 1,
+    "META-202": 4,
+    "META-203": 50,
+    "META-204": 1,
+    "OVR-003": 1,
+    "OVR-004": 1,
+    "OVR-008": 6,
     "PRV-001": 1,
-    "REF-001": 1,
-    "SCM-002": 5
+    "REF-001": 19,
+    "SCM-001": 4,
+    "SCM-002": 6,
+    "SOC-001": 2,
+    "SOC-002": 2,
+    "SOC-005": 1
   },
   "severity": {
-    "high": 2,
-    "medium": 7
+    "critical": 3,
+    "high": 15,
+    "low": 55,
+    "medium": 32
   }
 }

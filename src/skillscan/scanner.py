@@ -16,6 +16,7 @@ import fnmatch
 import os
 import re
 import stat
+import unicodedata
 import time
 from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
@@ -256,13 +257,41 @@ def _is_ignored(rel: str, patterns: Sequence[str]) -> bool:
 
 
 def _looks_binary(head: bytes) -> bool:
-    if b"\0" in head:
-        return True
+    """Decide whether a file is binary *before* reading it as text.
+
+    A byte-value heuristic alone is wrong here: invisible characters (U+200B = E2 80 8B) and
+    any Latin/CJK/UTF-8 text consist of high bytes, so a bundle stuffed with zero-width
+    characters - precisely what HID-001/004 must catch - used to be classified as binary and
+    skipped, which turns a detection miss into silence. The reliable test is whether the
+    bytes decode as UTF-8 (or another known text encoding) without embedded NULs.
+    """
     if not head:
         return False
-    allowed = set(range(32, 127)) | {9, 10, 13}
-    odd = sum(1 for byte in head if byte not in allowed)
-    return odd > len(head) // 5
+    if b"\0" in head:
+        return True
+    try:
+        text = head.decode("utf-8")
+    except UnicodeDecodeError:
+        # truncated multi-byte sequences at the read boundary are normal: retry after
+        # dropping the tail, and only then call it binary
+        trimmed = head[:-1]
+        for _ in range(4):
+            try:
+                text = trimmed.decode("utf-8")
+                break
+            except UnicodeDecodeError:
+                if len(trimmed) < 2:
+                    return True
+                trimmed = trimmed[:-1]
+        else:
+            return True
+    # Category Cc (C0/C1 controls) other than the usual whitespace is a strong binary signal.
+    # Cf is deliberately NOT counted: zero-width and bidi characters are the invisible text
+    # that HID-001/004 must detect, and treating them as binary would skip the very file
+    # whose smuggling attempt we are supposed to report.
+    odd = sum(1 for ch in text if unicodedata.category(ch) == "Cc"
+              and ch not in "\t\n\r\f\v")
+    return bool(text) and odd > len(text) * 0.30
 
 
 def _read_lines(path: str, max_bytes: int) -> Tuple[List[str], str]:
@@ -407,8 +436,30 @@ def _compiles(_rules: Iterable[Rule] = ()) -> Dict[str, List[re.Pattern]]:
     }
 
 
+_UNSEEABLE = re.compile("[\u200b\u200c\u200d\u2060\u00ad\u034f\u180e\u202a-\u202e"
+                        "\u2066-\u2069\ufeff\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def printable(text: str) -> str:
+    """Escape invisible and control characters so evidence is actually visible.
+
+    Two reasons, both real: a terminal cannot show a zero-width space that a rule just
+    matched (the reviewer sees a plain sentence and cannot tell why it fired), and printing
+    raw U+200B crashes on a cp1252 console. Rendering it as \u200b fixes both, and keeps
+    control bytes from reaching the terminal.
+    """
+    if not text:
+        return text
+
+    def sub(match: "re.Match") -> str:
+        ch = match.group(0)
+        return "\\u%04x" % ord(ch)
+
+    return _UNSEEABLE.sub(sub, text)
+
+
 def _clean(text: str, limit: int = 150) -> str:
-    single = re.sub(r"\s+", " ", text).strip()
+    single = re.sub(r"\s+", " ", printable(text)).strip()
     return single if len(single) <= limit else single[: limit - 1] + "\u2026"
 
 
@@ -693,8 +744,11 @@ def _match_rule(rule: Rule, record: FileRecord, probes: Dict[str, List[re.Patter
         pass
 
     for index, line in enumerate(record.lines):
-        if excludes and any(pattern.search(line) for pattern in excludes):
-            continue
+        if excludes:
+            window = line if not rule.context else "\n".join(
+                record.lines[max(0, index - rule.context):index + 1])
+            if any(pattern.search(window) for pattern in excludes):
+                continue
         for pattern in patterns:
             if pattern.flags & re.DOTALL:
                 match = pattern.search(line)
