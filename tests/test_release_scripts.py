@@ -172,7 +172,7 @@ def test_verify_readme_passes_here_and_reports_measured_numbers():
     facts = dict(re.findall(r"(\w+)=([\d.]+)", proc.stdout.splitlines()[0]))
     assert int(facts["rules"]) >= 50 and int(facts["categories"]) == 12
     assert float(facts["recall"]) == 100.0 and float(facts["noise"]) == 0.0
-    assert int(facts["tests"]) >= 171
+    assert int(facts["tests"]) >= 172
     assert "check out" in proc.stdout
 
 
@@ -437,7 +437,7 @@ def test_sync_claims_is_idempotent_and_does_not_destroy_files(tmp_path):
     The script must (a) never shrink a file, and (b) be a no-op on the second run, or the
     doc numbers drift silently between releases.
     """
-    pkg = make_project(tmp_path, readme="# t\n\nTest suite: 183 tests\n\n5 of 5 rules with "
+    pkg = make_project(tmp_path, readme="# t\n\nTest suite: 184 tests\n\n5 of 5 rules with "
                                         "corpus evidence\n")
     first = run("sync_claims.py", "--root", str(pkg)) if False else None
     # run against a scratch copy of this repo's claims by pointing at the real repo, but in
@@ -581,3 +581,20 @@ def test_is_affected_and_clean():
     assert "Looking in indexes" not in out
     assert "[local-path-removed]" in out
     assert out.startswith("subject")
+
+
+def test_sarif_absolute_uri_check_is_platform_independent(tmp_path):
+    """OS path rules must not decide what counts as an absolute URI.
+
+    ntpath.isabs('/etc/passwd') is False on Windows, which made the validator accept absolute
+    artifact URIs on that leg while they were rejected on Linux. The predicate is now textual and
+    asserted with a table, so it cannot drift per platform again.
+    """
+    mod = load_script("validate_sarif")
+    absolute = ["/etc/passwd", "/", "C:\\Users\\me\\x.md", "C:/x.md",
+                "//server/share/a.md", "docs\\report.md"]
+    relative = ["SKILL.md", "docs/a.md", "src/skillscan/cli.py", "./x.md", ""]
+    for uri in absolute:
+        assert mod.looks_absolute(uri), uri
+    for uri in relative:
+        assert not mod.looks_absolute(uri) or uri == "", uri

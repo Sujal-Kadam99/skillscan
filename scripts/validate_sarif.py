@@ -21,6 +21,17 @@ if __package__ in (None, ""):
 from _cli_util import force_utf8_streams  # noqa: E402
 
 LEVELS = {"none", "note", "warning", "error"}
+_ABS_URI = re.compile(r"^(?:/|[A-Za-z]:[\\/]|\\\\)")
+
+
+def looks_absolute(uri: str) -> bool:
+    """True for a location that cannot be mapped onto a repository checkout.
+
+    Deliberately not os.path.isabs(): SARIF artifact URIs are POSIX-style strings, and on
+    Windows ntpath.isabs("/etc/passwd") is False, which made the check silently accept absolute
+    URIs there (two CI tests on the Windows leg caught exactly that).
+    """
+    return bool(_ABS_URI.match(uri or "")) or "\\" in (uri or "")
 
 
 def validate(doc, min_results=0, require_rules=True):
@@ -62,15 +73,13 @@ def validate(doc, min_results=0, require_rules=True):
             for loc in result.get("locations") or []:
                 physical = (loc.get("physicalLocation") or {})
                 art = (physical.get("artifactLocation") or {}).get("uri", "")
-                if not art or os.path.isabs(art):
+                if not art or looks_absolute(art):
                     errors.append("run[%d] result[%d] artifact uri %r must be relative"
                                   % (index, position, art))
                 region = physical.get("region") or {}
                 if region.get("startLine", 1) < 1:
                     errors.append("run[%d] result[%d] startLine must be >= 1" % (index, position))
-                if "\\" in art:
-                    errors.append("run[%d] result[%d] uri %r must use '/' separators"
-                                  % (index, position, art))
+
     total = sum(len(r.get("results") or []) for r in runs)
     if total < min_results:
         errors.append("only %d result(s), expected at least %d" % (total, min_results))

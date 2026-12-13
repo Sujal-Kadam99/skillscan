@@ -101,7 +101,9 @@ def test_sarif_matches_the_documented_shape():
         assert res["ruleId"] in {rule["id"] for rule in driver["rules"]}
         location = res["locations"][0]["physicalLocation"]
         assert location["region"]["startLine"] >= 1
-        assert not os.path.isabs(location["artifactLocation"]["uri"])
+        uri = location["artifactLocation"]["uri"]
+        # not os.path.isabs: SARIF URIs are POSIX strings, and ntpath says '/x' is relative
+        assert not uri.startswith("/") and ":" not in uri.split("/")[0]
     ids = {res["ruleId"] for res in run["results"]}
     assert {"EXE-001", "OVR-003"} <= ids
 
@@ -134,7 +136,7 @@ def test_meta201_note_does_not_contain_absolute_paths(tmp_path, monkeypatch):
     assert result.findings, "expected an entry-document finding"
     for f in result.findings:
         assert str(tmp_path) not in f.note, f.note
-        assert not os.path.isabs(f.note.split(" in ")[-1])
+        assert not f.note.split(" in ")[-1].startswith("/")
 
 
 def test_reports_never_leak_absolute_local_paths(tmp_path, monkeypatch):
@@ -155,9 +157,9 @@ def test_reports_never_leak_absolute_local_paths(tmp_path, monkeypatch):
         assert home not in payload
     data = json.loads(report.as_json(result, "pkg"))
     row = data["bundles"][0]
-    assert not os.path.isabs(row["path"]) and not os.path.isabs(row["entry"])
+    assert not row["path"].startswith("/") and not row["entry"].startswith("/")
     for finding in row["findings"]:
-        assert not os.path.isabs(finding["path"])
+        assert not finding["path"].startswith("/")
         assert home not in finding["path"]
 
 
