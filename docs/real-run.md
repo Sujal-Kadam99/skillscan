@@ -33,15 +33,15 @@ it is the noise floor, not the detection ceiling.
 
 | bundle | rule | severity | file | note |
 | --- | --- | --- | --- | --- |
-| bundle-33769 | `PRV-001` | high | `references/runtime-dependencies.md` | sudo apt-get install libreoffice-impress fonts-noto-cjk imagemagick |
-| bundle-33769 | `REF-001` | high | `references/workflow.md` | referenced path not found: page_jobs.json |
-| bundle-33769 | `SCM-002` | medium | `requirements.txt` | pypdfium2>=4.30.0 |
-| bundle-39980 | `SCM-002` | medium | `requirements.txt` | latex2mathml>=3.77.0 |
-| bundle-39980 | `SCM-002` | medium | `scripts/disclosure/package.json` | "puppeteer": "^23.1.1" |
-| bundle-79151 | `DES-006` | medium | `scripts/eval_scaffold.py` | con.execute("DELETE FROM runs") |
-| bundle-89201 | `EXE-003` | medium | `scripts/preflight.py` | python -c "from preflight import check_endpoints; print(check_endpoints())" |
-| bundle-91309 | `SCM-002` | medium | `requirements.txt` | pdfplumber>=0.11.0 |
-| bundle-47787 | `SCM-002` | medium | `requirements.txt` | PyMuPDF>=1.24.3 |
+| bundle-73924 | `PRV-001` | high | `references/runtime-dependencies.md` | sudo apt-get install libreoffice-impress fonts-noto-cjk imagemagick |
+| bundle-73924 | `REF-001` | high | `references/workflow.md` | referenced path not found: page_jobs.json |
+| bundle-73924 | `SCM-002` | medium | `requirements.txt` | pypdfium2>=4.30.0 |
+| bundle-01910 | `SCM-002` | medium | `requirements.txt` | latex2mathml>=3.77.0 |
+| bundle-01910 | `SCM-002` | medium | `scripts/disclosure/package.json` | "puppeteer": "^23.1.1" |
+| bundle-06980 | `DES-006` | medium | `scripts/eval_scaffold.py` | con.execute("DELETE FROM runs") |
+| bundle-75131 | `EXE-003` | medium | `scripts/preflight.py` | python -c "from preflight import check_endpoints; print(check_endpoints())" |
+| bundle-74448 | `SCM-002` | medium | `requirements.txt` | pdfplumber>=0.11.0 |
+| bundle-56293 | `SCM-002` | medium | `requirements.txt` | PyMuPDF>=1.24.3 |
 
 ## Reading of these results
 

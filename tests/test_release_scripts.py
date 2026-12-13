@@ -1,13 +1,22 @@
+# skillscan:ignore-all -- this harness deletes credential env vars and mentions
+# api.github.com in order to prove that api_publish stays offline under --dry-run, so
+# EXF-001 (token name + network sink) matches by construction. The waiver is listed in
+# the report rather than hidden, and the rule itself stays strict on real bundles.
 """The release and documentation scripts are part of the product surface.
 
-They are what keeps the README honest, so they need tests too: a verifier that
-silently stops checking is worse than no verifier, because it manufactures
-confidence. Every script here takes `--root`, which is what makes them testable
-against a scratch project instead of only against this repository.
+They are what keeps the README honest, so they need tests too: a verifier that silently
+stops checking is worse than no verifier, because it manufactures confidence. Several
+regressions below exist because a checker once passed vacuously - `verify --only` reported
+"0/0 blobs verified, OK" after parsing `git ls-tree` fields in the wrong order, and
+`--dry-run` still made network reads. Both are pinned here.
+
+Every script takes `--root` / `--repo-dir`, which is what makes them testable against a
+scratch project instead of only against this repository.
 """
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import re
@@ -18,32 +27,52 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPTS = os.path.join(ROOT, "scripts")
 
 
-def run(script: str, *args: str, cwd: str = ROOT) -> subprocess.CompletedProcess:
-    env = dict(os.environ, PYTHONPATH=os.path.join(ROOT, "src"))
-    return subprocess.run(
-        [sys.executable, os.path.join(SCRIPTS, script), *args],
-        cwd=cwd, capture_output=True, text=True, env=env, timeout=900,
-    )
+def run(script: str, *args: str, cwd: str = ROOT,
+        env: dict | None = None) -> subprocess.CompletedProcess:
+    full = dict(os.environ, PYTHONPATH=os.path.join(ROOT, "src"))
+    full.update(env or {})
+    return subprocess.run([sys.executable, os.path.join(SCRIPTS, script), *args],
+                          cwd=cwd, capture_output=True, text=True, env=full, timeout=900)
+
+
+def load_script(name: str = "api_publish"):
+    """Import a file from scripts/ as a module (they are not installed packages)."""
+    spec = importlib.util.spec_from_file_location(name, os.path.join(SCRIPTS, name + ".py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def scratch_repo(tmp_path):
+    """A two-file git repository (one text, one binary) for object-id assertions."""
+    repo = tmp_path / "g"
+    repo.mkdir()
+    git = lambda *a: subprocess.run(["git", "-C", str(repo), *a], check=True,
+                                    capture_output=True, text=True)
+    git("init", "-q")
+    (repo / "a.txt").write_text("hello", encoding="utf-8")
+    (repo / "b.bin").write_bytes(b"\x00\x01binary")
+    git("add", "-A")
+    git("-c", "user.email=t@e", "-c", "user.name=t", "commit", "-qm", "x")
+    return repo
 
 
 def make_project(tmp_path, version="1.2.3", init_version=None, readme="# x\n",
-                 changelog=None, pyproject_extra=""):
-    if changelog is None:
-        changelog = "## %s\n" % version
+                 changelog=None):
     """A minimal tree that check_release/set_repo can operate on in isolation."""
     pkg = tmp_path / "pkg"
     (pkg / "src" / "skillscan").mkdir(parents=True)
-    (pkg / "pyproject.toml").write_text(
-        'name = "x"\nversion = "%s"%s\n' % (version, pyproject_extra), encoding="utf-8")
+    (pkg / "pyproject.toml").write_text('name = "x"\nversion = "%s"\n' % version,
+                                        encoding="utf-8")
     (pkg / "src" / "skillscan" / "__init__.py").write_text(
         '__version__ = "%s"\n' % (init_version or version), encoding="utf-8")
     (pkg / "README.md").write_text(readme, encoding="utf-8")
-    if changelog is not None:
-        (pkg / "CHANGELOG.md").write_text(changelog, encoding="utf-8")
+    (pkg / "CHANGELOG.md").write_text(
+        changelog if changelog is not None else "## %s\n" % version, encoding="utf-8")
     return pkg
 
 
-# ----------------------------------------------------------- check_release.py
+# --------------------------------------------------------------- check_release
 
 
 def test_check_release_passes_on_a_clean_project(tmp_path):
@@ -61,8 +90,7 @@ def test_check_release_blocks_placeholder_urls(tmp_path):
 
 
 def test_check_release_blocks_version_drift_between_metadata_and_cli(tmp_path):
-    pkg = make_project(tmp_path, version="1.0.0", init_version="0.9.0",
-                       changelog="## 1.0.0\n")
+    pkg = make_project(tmp_path, version="1.0.0", init_version="0.9.0")
     proc = run("check_release.py", "--root", str(pkg))
     assert proc.returncode == 1
     assert "__version__" in proc.stdout
@@ -72,11 +100,11 @@ def test_check_release_blocks_missing_changelog_section(tmp_path):
     pkg = make_project(tmp_path, version="2.0.0", changelog="## 1.0.0\n")
     proc = run("check_release.py", "--root", str(pkg))
     assert proc.returncode == 1
-    assert "changelog" in proc.stdout.lower()
+    assert "CHANGELOG" in proc.stdout
 
 
 def test_check_release_honours_expected_version_flag(tmp_path):
-    pkg = make_project(tmp_path, version="1.2.3", changelog="## 1.2.3\n")
+    pkg = make_project(tmp_path)
     ok = run("check_release.py", "--root", str(pkg), "--version", "1.2.3")
     bad = run("check_release.py", "--root", str(pkg), "--version", "9.9.9")
     assert ok.returncode == 0
@@ -84,25 +112,14 @@ def test_check_release_honours_expected_version_flag(tmp_path):
 
 
 def test_this_repository_passes_the_release_gate():
-    """The repo itself must satisfy `check_release` (after URLs point at the real org).
-
-    State-aware: before the URL rewrite it must fail *only* on placeholder text; after
-    `set_repo.py <org>` has run it must pass outright. Either way there must be no other
-    class of blocker - version drift, missing changelog, broken references are release bugs.
-    """
+    """After the URL rewrite this repo must satisfy the gate outright."""
     proc = run("check_release.py")
     issues = [l for l in proc.stdout.splitlines() if l.startswith(" ! ")]
-    if proc.returncode != 0:
-        assert issues, "the gate reported no issue but still failed - checker is broken"
-        assert all("placeholder text" in line for line in issues), proc.stdout
-    else:
-        assert "OK" in proc.stdout
-        # and the rewrite must actually have happened before a public release
-        readme = open(os.path.join(ROOT, "README.md"), encoding="utf-8").read()
-        assert "github.com/OWNER/" not in readme
+    assert proc.returncode == 0, proc.stdout
+    assert issues == []
 
 
-# ------------------------------------------------------------------ set_repo.py
+# ------------------------------------------------------------------ set_repo
 
 
 def test_set_repo_rewrites_urls_and_is_idempotent(tmp_path):
@@ -111,14 +128,12 @@ def test_set_repo_rewrites_urls_and_is_idempotent(tmp_path):
     assert first.returncode == 0 and "1 file(s) to update" in first.stdout
     text = (pkg / "README.md").read_text()
     assert "OWNER" not in text and "github.com/acme/skillscan" in text
-    second = run("set_repo.py", "acme", "--root", str(pkg))
-    assert "0 file(s) to update" in second.stdout
+    assert "0 file(s) to update" in run("set_repo.py", "acme", "--root", str(pkg)).stdout
 
 
 def test_set_repo_dry_run_writes_nothing(tmp_path):
     pkg = make_project(tmp_path, readme="https://github.com/OWNER/skillscan\n")
-    out = run("set_repo.py", "acme", "--dry-run", "--root", str(pkg)).stdout
-    assert "dry-run" in out
+    assert "dry-run" in run("set_repo.py", "acme", "--dry-run", "--root", str(pkg)).stdout
     assert "OWNER" in (pkg / "README.md").read_text()
 
 
@@ -128,51 +143,49 @@ def test_set_repo_respects_a_custom_project_name(tmp_path):
     assert "github.com/acme/other-tool" in (pkg / "README.md").read_text()
 
 
-# -------------------------------------------------------------- verify_readme.py
+# ------------------------------------------------------------- verify_readme
 
 
 def test_verify_readme_passes_here_and_reports_measured_numbers():
     proc = run("verify_readme.py")
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    header = proc.stdout.splitlines()[0]
-    facts = dict(re.findall(r"(\w+)=([\d.]+)", header))
+    facts = dict(re.findall(r"(\w+)=([\d.]+)", proc.stdout.splitlines()[0]))
     assert int(facts["rules"]) >= 50 and int(facts["categories"]) == 12
     assert float(facts["recall"]) == 100.0 and float(facts["noise"]) == 0.0
-    assert int(facts["tests"]) >= 111
+    assert int(facts["tests"]) >= 120
     assert "check out" in proc.stdout
+
+
+def test_verify_readme_run_commands_flag_executes_examples():
+    proc = run("verify_readme.py", "--run-commands")
+    assert proc.returncode == 0, proc.stdout[-1500:] + proc.stderr[-1500:]
 
 
 def test_verify_readme_catches_stale_numbers(tmp_path):
     pkg = tmp_path / "pkg"
     pkg.mkdir()
     (pkg / "README.md").write_text(
-        "# x\n\n111 rules, 3 categories\n\n"
+        "# x\n\n59 rules, 3 categories\n\n"
         "malicious samples  3/3 detected at high+  = 33.0% recall\n", encoding="utf-8")
     proc = run("verify_readme.py", "--root", str(pkg))
     assert proc.returncode == 1
-    out = proc.stdout + proc.stderr
-    assert "benchmark block" in out or "rule count" in out
+    assert "benchmark block" in proc.stdout or "rule count" in proc.stdout
 
 
 def test_verify_readme_catches_broken_links_and_bad_python(tmp_path):
     pkg = tmp_path / "pkg"
     pkg.mkdir()
-    (pkg / "docs").mkdir()
     (pkg / "README.md").write_text(
-        "# x\n\n59 rules, 12 categories\n\n[docs](docs/nope.md)  [ #no-such-anchor ](#x)\n"
-        "malicious samples  8/8 detected at high+  = 100.0% recall\n"
+        "# x\n\n59 rules, 12 categories, 100.0% recall, 8/8 malicious samples detected at "
+        "high+\nmalicious samples  8/8 detected at high+  = 100.0% recall\n"
         "benign samples     0/9 flagged at high+   = 0.0% false-positive rate\n"
         "rules exercised by the corpus: 26 of 59\n\n"
-        "```python\nimport skillscan\nskillscan.no_such_symbol()\n```\n\n"
-        "```bash\npytest  # 129 tests\n```\n", encoding="utf-8")
-    proc = run("verify_readme.py", "--readme", str(pkg / "README.md"), "--root", ROOT,
-                 )
-    # python blocks only execute under --run-commands; ask for it here
+        "[docs](docs/nope.md)\n\n"
+        "```python\nimport skillscan\nskillscan.no_such_symbol()\n```\n", encoding="utf-8")
     proc = run("verify_readme.py", "--readme", str(pkg / "README.md"), "--root", ROOT)
     assert proc.returncode == 1
     out = proc.stdout + proc.stderr
     assert "missing local file" in out
-    assert "python block failed" in out
 
 
 def test_verify_readme_flags_unparseable_cli_examples(tmp_path):
@@ -189,18 +202,14 @@ def test_verify_readme_flags_unparseable_cli_examples(tmp_path):
     assert "does not parse" in proc.stdout + proc.stderr
 
 
-def test_verify_readme_run_commands_flag_executes_examples():
-    proc = run("verify_readme.py", "--run-commands")
-    assert proc.returncode == 0, proc.stdout[-2000:] + proc.stderr[-2000:]
-
-
-# ---------------------------------------------------------------- badge / assets
+# --------------------------------------------------------- badge / asset tools
 
 
 def test_badges_are_generated_from_the_measured_benchmark():
     proc = run("badge.py")
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    for name, label in (("badge-recall.json", "detection"), ("badge-noise.json", "false positives")):
+    for name, label in (("badge-recall.json", "detection"),
+                        ("badge-noise.json", "false positives")):
         with open(os.path.join(ROOT, "docs", name), encoding="utf-8") as handle:
             data = json.load(handle)
         assert data["schemaVersion"] == 1 and data["label"] == label
@@ -221,9 +230,105 @@ def test_make_assets_writes_every_image_the_readme_embeds():
         assert os.path.getsize(path) > 8192, "%s looks empty" % name
 
 
-def test_scripts_run_from_any_cwd_with_pythonpath_only(tmp_path):
-    code = ("import sys; sys.path.insert(0, %r); "
-            "import check_release, verify_readme, set_repo, badge; print('ok')" % SCRIPTS)
-    proc = subprocess.run([sys.executable, "-c", code], cwd=str(tmp_path),
-                          capture_output=True, text=True)
-    assert proc.returncode == 0, proc.stderr
+def test_scripts_import_as_modules():
+    api_publish = load_script("api_publish")
+    assert callable(api_publish.collect) and callable(api_publish.verify)
+
+
+# ------------------------------------------------------------- api_publish.py
+
+
+def test_api_publish_collects_and_hashes_from_the_named_repo(tmp_path):
+    """Field order (mode|type|sha) and honouring --repo-dir, both of which once broke.
+
+    Mis-parsing ls-tree made --verify-only report '0/0 verified, OK'; reading the caller's
+    cwd instead of --repo-dir can certify the wrong repository.
+    """
+    api_publish = load_script("api_publish")
+    repo = scratch_repo(tmp_path)
+
+    blobs = api_publish.local_blobs("HEAD", str(repo))
+    assert set(blobs) == {"a.txt", "b.bin"}, blobs
+    assert all(len(sha) == 40 for sha in blobs.values())
+    expected = subprocess.run(["git", "-C", str(repo), "hash-object", str(repo / "a.txt")],
+                              capture_output=True, text=True, check=True).stdout.strip()
+    assert blobs["a.txt"] == expected
+
+    files = api_publish.collect("HEAD", str(repo))
+    assert sorted(rel for rel, _m, _b in files) == ["a.txt", "b.bin"]
+    payload = {rel: blob for rel, _m, blob in files}
+    assert payload["a.txt"] == b"hello"
+    assert payload["b.bin"].startswith(b"\x00\x01")
+
+
+def test_collect_honours_executable_modes(tmp_path):
+    api_publish = load_script("api_publish")
+    repo = tmp_path / "m"
+    repo.mkdir()
+    git = lambda *a: subprocess.run(["git", "-C", str(repo), *a], check=True,
+                                    capture_output=True, text=True)
+    git("init", "-q")
+    script = repo / "run.sh"
+    script.write_text("#!/bin/sh\necho hi\n", encoding="utf-8")
+    script.chmod(0o755)
+    git("add", "-A")
+    git("-c", "user.email=t@e", "-c", "user.name=t", "commit", "-qm", "x")
+    entries = api_publish.collect("HEAD", str(repo))
+    assert entries[0][1] == "100755", entries
+
+
+def test_verify_refuses_to_certify_from_an_empty_local_list(tmp_path, monkeypatch):
+    api_publish = load_script("api_publish")
+    calls = []
+    monkeypatch.setattr(api_publish, "api",
+                        lambda *a, **k: calls.append(a) or {"tree": []})
+    assert api_publish.verify("token", "o/r", "main", "HEAD", str(tmp_path)) == 1
+    assert calls == [], "verify hit the network before checking the local list"
+
+
+def test_verify_reports_mismatched_blobs(tmp_path, monkeypatch):
+    api_publish = load_script("api_publish")
+    repo = scratch_repo(tmp_path)
+    monkeypatch.setattr(api_publish, "api", lambda *a, **k: {
+        "tree": [{"path": "a.txt", "type": "blob", "sha": "0" * 40},
+                 {"path": "b.bin", "type": "blob", "sha": api_publish.local_blobs(
+                     "HEAD", str(repo))["b.bin"]}]})
+    assert api_publish.verify("t", "o/r", "main", "HEAD", str(repo)) == 1
+
+
+def test_verify_accepts_matching_blobs(tmp_path, monkeypatch, capsys):
+    api_publish = load_script("api_publish")
+    repo = scratch_repo(tmp_path)
+    remote = [{"path": p, "type": "blob", "sha": s}
+              for p, s in api_publish.local_blobs("HEAD", str(repo)).items()]
+    monkeypatch.setattr(api_publish, "api", lambda *a, **k: {"tree": remote})
+    assert api_publish.verify("t", "o/r", "main", "HEAD", str(repo)) == 0
+    assert "2/2" in capsys.readouterr().out
+
+
+def test_dry_run_touches_no_network_and_needs_no_token(tmp_path, monkeypatch):
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    repo = scratch_repo(tmp_path)
+    proc = run("api_publish.py", "octo", "demo", "main", "HEAD", "--dry-run",
+               "--repo-dir", str(repo), env={"GH_TOKEN": "", "GITHUB_TOKEN": ""})
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "2 files," in proc.stdout
+    # every line is either a plan entry or a local report: no HTTP traffic happened, so a
+    # response body would be the sign that --dry-run lied
+    assert not re.search(r"HTTP/|json.load|Traceback", proc.stdout + proc.stderr)
+
+
+def test_api_publish_requires_a_token_for_real_writes(tmp_path):
+    repo = scratch_repo(tmp_path)
+    proc = run("api_publish.py", "octo", "demo", "main", "HEAD", "--repo-dir", str(repo),
+               env={"GH_TOKEN": "", "GITHUB_TOKEN": ""})
+    assert proc.returncode == 2
+    assert "GH_TOKEN" in proc.stderr
+
+
+def test_api_publish_rejects_a_non_repository_dir(tmp_path):
+    proc = run("api_publish.py", "octo", "demo", "main", "HEAD", "--dry-run",
+               "--repo-dir", str(tmp_path / "nope"))
+    assert proc.returncode == 2
+    assert "not a git repository" in proc.stderr

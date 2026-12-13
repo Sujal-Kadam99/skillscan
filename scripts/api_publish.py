@@ -46,17 +46,32 @@ RETRIES = 4
 MODES = ("100644", "100755", "120000")
 
 
-def sh(*args: str) -> str:
-    return subprocess.run(args, capture_output=True, check=True, text=True).stdout
+class GitError(RuntimeError):
+    """git refused to answer (not a repository, no commits, bad revision)."""
+
+
+def sh(*args: str, cwd: str = "") -> str:
+    """Run a git command.
+
+    ``cwd`` matters: without it, every read resolves against whatever directory the caller
+    happened to be in, so a verification step can report on the wrong repository entirely.
+    Failures become GitError so callers can print one clear line instead of a traceback.
+    """
+    proc = subprocess.run(args, cwd=cwd or None, capture_output=True, text=True)
+    if proc.returncode != 0:
+        raise GitError(" %s failed: %s" % (" ".join(args[:3]), proc.stderr.strip()[:160]))
+    return proc.stdout
 
 
 def api(token: str, method: str, path: str, body=None, *, dry: bool = False):
     """One REST call with backoff on the transient failures that actually happen."""
     url = path if path.startswith("http") else API + path
     data = None if body is None else json.dumps(body).encode()
-    if dry and method != "GET":
+    if dry:
+        # a plan must not touch the network at all: no writes, and no reads either, so it
+        # works without credentials and cannot be mistaken for a real run
         print("dry-run %s %s" % (method, url))
-        return {"sha": "dry-run-sha"}
+        return {"sha": "dry-run-sha", "object": {"sha": "dry-run-sha"}, "tree": []}
     last = ""
     for attempt in range(RETRIES):
         request = urllib.request.Request(url, data=data, method=method)
@@ -83,38 +98,64 @@ def api(token: str, method: str, path: str, body=None, *, dry: bool = False):
     raise RuntimeError(last)
 
 
-def collect(rev: str):
+def collect(rev: str, cwd: str = ""):
     """[(path, mode, bytes)] for every blob in the revision, read straight from git."""
-    listing = sh("git", "ls-tree", "-r", "-z", "--format=%(objecttype)\t%(objectmode)\t%(path)", rev)
+    try:
+        listing = sh("git", "ls-tree", "-r", "-z",
+                     "--format=%(objecttype)\t%(objectmode)\t%(path)", rev, cwd=cwd)
+    except (GitError, OSError) as exc:
+        raise SystemExit("cannot read %s in %s: %s" % (rev, cwd or os.getcwd(), exc))
     entries = []
     for record in [r for r in listing.split("\0") if r]:
         kind, mode, rel = record.split("\t", 2)
         if kind != "blob":
             continue
         blob = subprocess.run(["git", "cat-file", "blob", "%s:%s" % (rev, rel)],
-                              capture_output=True, check=True).stdout
+                              cwd=cwd or None, capture_output=True, check=True).stdout
         entries.append((rel, mode if mode in MODES else "100644", blob))
     return entries
 
 
-def local_blobs(rev: str):
+def local_blobs(rev: str, cwd: str = ""):
+    """{path: blob-sha} for the revision.
+
+    `git ls-tree -r` lines are `<mode> <type> <sha>\t<path>` - reading field 0 as the type
+    silently yields an empty map, which once made --verify-only report "0/0 verified, OK".
+    An empty result is therefore treated as a hard error below, never as success.
+    """
+    try:
+        listing = sh("git", "ls-tree", "-r", rev, cwd=cwd)
+    except (GitError, OSError) as exc:
+        print("cannot read %s in %s: %s" % (rev, cwd or os.getcwd(), exc), file=sys.stderr)
+        return {}
     result = {}
-    for line in sh("git", "ls-tree", "-r", rev).splitlines():
+    for line in listing.splitlines():
         meta, path = line.split("\t", 1)
         parts = meta.split()
-        if len(parts) >= 3 and parts[0] == "blob":
+        if len(parts) >= 3 and parts[1] == "blob":
             result[path] = parts[2]
     return result
 
 
-def verify(token: str, repo: str, branch: str, rev: str) -> int:
+def verify(token: str, repo: str, branch: str, rev: str, cwd: str = "",
+         dry: bool = False) -> int:
     """Compare every remote blob SHA against the local git object id."""
-    remote = api(token, "GET", "/repos/%s/git/trees/%s?recursive=1" % (repo, branch))
+    expect = local_blobs(rev, cwd)
+    if not expect:
+        # an empty local list would make every comparison vacuously true, and a checker
+        # that silently passes is worse than one that errors out
+        print("local blob list is empty for %r in %s - refusing to report success"
+              % (rev, cwd or os.getcwd()), file=sys.stderr)
+        return 1
+    remote = api(token, "GET", "/repos/%s/git/trees/%s?recursive=1" % (repo, branch),
+                 dry=dry)
     if "tree" not in remote:
         print("could not read remote tree: %s" % json.dumps(remote)[:200], file=sys.stderr)
         return 1
     remotes = {e["path"]: e["sha"] for e in remote["tree"] if e["type"] == "blob"}
-    expect = local_blobs(rev)
+    if not remotes:
+        print("remote tree has no blobs - branch %s is empty?" % branch, file=sys.stderr)
+        return 1
     bad = sorted(p for p, sha in expect.items() if remotes.get(p) != sha)
     extra = sorted(set(remotes) - set(expect))
     print("blobs verified: %d/%d" % (len(expect) - len(bad), len(expect)))
@@ -137,26 +178,35 @@ def main() -> int:
     ap.add_argument("--message", default="")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--verify-only", action="store_true")
+    ap.add_argument("--repo-dir", default=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                    help="local git repository to read (default: this project)")
     args = ap.parse_args()
 
-    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
-    if not token:
+    repo = "%s/%s" % (args.owner, args.repo)
+    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
+    if not token and not args.dry_run:
         print("set GH_TOKEN (or GITHUB_TOKEN) first", file=sys.stderr)
         return 2
-    repo = "%s/%s" % (args.owner, args.repo)
+    source = os.path.abspath(args.repo_dir)
+    if not os.path.isdir(os.path.join(source, ".git")) and not os.path.isfile(
+            os.path.join(source, ".git")):
+        print("%s is not a git repository" % source, file=sys.stderr)
+        return 2
 
     if args.verify_only:
-        return verify(token, repo, args.branch, args.rev)
+        return verify(token or "none", repo, args.branch, args.rev, source,
+                      dry=args.dry_run)
 
-    meta = api(token, "GET", "/repos/%s" % repo)
+    meta = api(token, "GET", "/repos/%s" % repo, dry=args.dry_run)
     print("repository: %s (default branch %s)" % (meta.get("full_name"), meta.get("default_branch")))
 
-    files = collect(args.rev)
+    files = collect(args.rev, source)
     print("%d files, %.2f MiB" % (len(files), sum(len(b) for _p, _m, b in files) / 1048576.0))
 
     # 1) an empty repository rejects create-tree, so bootstrap with one commit
     try:
-        api(token, "GET", "/repos/%s/git/ref/heads/%s" % (repo, args.branch))
+        api(token, "GET", "/repos/%s/git/ref/heads/%s" % (repo, args.branch),
+            dry=args.dry_run)
     except RuntimeError:
         seed = next((f for f in files if f[0] == "README.md"), files[0])
         print("seeding %s on %s" % (seed[0], args.branch))
@@ -184,13 +234,15 @@ def main() -> int:
 
     parents = []
     try:
-        current = api(token, "GET", "/repos/%s/git/ref/heads/%s" % (repo, args.branch))
+        current = api(token, "GET", "/repos/%s/git/ref/heads/%s" % (repo, args.branch),
+                      dry=args.dry_run)
         parents = [current["object"]["sha"]]
         print("branch head: %s" % parents[0][:8])
     except RuntimeError:
         print("branch %s is new" % args.branch)
 
-    message = args.message or sh("git", "log", "-1", "--pretty=%B", args.rev).strip()
+    message = args.message or sh("git", "log", "-1", "--pretty=%B", args.rev,
+                                 cwd=source).strip()
     commit = api(token, "POST", "/repos/%s/git/commits" % repo, {
         "message": message,
         "tree": root["sha"],
