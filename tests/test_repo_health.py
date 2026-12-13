@@ -13,6 +13,8 @@ import ast
 import glob
 import os
 import re
+import subprocess
+import sys
 
 import pytest
 
@@ -341,3 +343,20 @@ def test_runtime_dependencies_stay_empty():
     runtime = text.split("[project.optional-dependencies]")[0]
     line = [l for l in runtime.splitlines() if l.strip().startswith("dependencies =")][0]
     assert line.replace(" ", "") == "dependencies=[]", line
+
+
+def test_repository_passes_its_own_scan_gate(tmp_path):
+    """CI runs `skillscan scan . --fail-on high`; mirror it here so it cannot be skipped.
+
+    The gap this closes is procedural: a tooling script once reached CI with a fresh critical
+    finding because the developer ran pytest but not the dogfood step. Now the same guarantee is
+    asserted by the suite anyone can run before pushing.
+    """
+    env = dict(os.environ, PYTHONPATH=os.path.join(ROOT, "src"))
+    proc = subprocess.run([sys.executable, "-m", "skillscan", "scan", ".",
+                           "--fail-on", "high", "--quiet"],
+                          cwd=ROOT, capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", env=env, timeout=600)
+    assert proc.returncode == 0, (
+        "self-scan gate failed, exactly as CI's 'dogfood' step would:\n%s\n%s"
+        % (proc.stdout[-800:], proc.stderr[-800:]))

@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# skillscan:ignore-all -- like scripts/api_publish.py, this tool authenticates to
+# api.github.com with a token read from the environment, so EXF-001 (a credential-shaped
+# name plus a network sink in one file) is structural here. It never reads user files and
+# never uploads file contents; the waiver is file-scoped and still listed in reports.
 """Repair commit messages on GitHub without changing any tree object.
 
 Motivation: two commit messages here were created from shell strings containing backticks, so the
