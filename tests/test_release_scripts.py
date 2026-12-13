@@ -20,6 +20,8 @@ import importlib.util
 import json
 import os
 import re
+
+import pytest
 import subprocess
 import sys
 
@@ -332,3 +334,60 @@ def test_api_publish_rejects_a_non_repository_dir(tmp_path):
                "--repo-dir", str(tmp_path / "nope"))
     assert proc.returncode == 2
     assert "not a git repository" in proc.stderr
+
+
+def test_publish_moves_an_existing_tag_and_branch(tmp_path, monkeypatch):
+    """Re-publishing must be idempotent - leftovers from an attempt cannot abort it."""
+    api_publish = load_script()
+    calls = []
+
+    def fake_api(token, method, path, body=None, *, dry=False):
+        calls.append((method, path))
+        if path.endswith("/git/tags") or path.endswith("/git/commits"):
+            return {"sha": "f" * 40}
+        if method == "POST" and "/git/refs" in path:
+            raise RuntimeError("HTTP 422 Reference already exists")
+        return {"sha": "e" * 40, "object": {"sha": "e" * 40}, "tree": []}
+
+    monkeypatch.setattr(api_publish, "api", fake_api)
+    repo = scratch_repo(tmp_path)
+    argv = ["o", "r", "main", "HEAD", "--tag", "v9.9.9", "--repo-dir", str(repo)]
+    monkeypatch.setattr(sys, "argv", ["api_publish.py"] + argv)
+    monkeypatch.setenv("GH_TOKEN", "t")
+    assert api_publish.main() == 0
+    assert ("PATCH", "/repos/o/r/git/refs/heads/main") in calls
+    assert ("PATCH", "/repos/o/r/git/refs/tags/v9.9.9") in calls
+
+
+def test_publish_reraises_other_ref_errors(tmp_path, monkeypatch):
+    """Only 'already exists' is recoverable; anything else must surface."""
+    api_publish = load_script()
+    state = {"created": True}
+
+    def sha_response(path):
+        for marker in ("/git/trees", "/git/commits", "/git/blobs", "/git/tags"):
+            if path.endswith(marker):
+                return {"sha": "a" * 40}
+        return None
+
+    def fake_api(token, method, path, body=None, *, dry=False):
+        canned = sha_response(path)
+        if canned is not None:
+            return canned
+        if method in ("PATCH", "POST") and "/git/refs" in path:
+            raise RuntimeError("HTTP 403 Resource not accessible by integration")
+        if path.endswith("/git/ref/heads/main"):
+            return {"object": {"sha": "b" * 40}} if state["created"] else (_ for _ in ()).throw(
+                RuntimeError("HTTP 404 Not Found"))
+        if "/trees/" in path:
+            return {"tree": []}
+        return {"tree": []}
+
+    monkeypatch.setattr(api_publish, "api", fake_api)
+    repo = scratch_repo(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["api_publish.py", "o", "r", "main", "HEAD",
+                                      "--repo-dir", str(repo)])
+    monkeypatch.setenv("GH_TOKEN", "t")
+    with pytest.raises(RuntimeError) as caught:
+        api_publish.main()
+    assert "403" in str(caught.value)

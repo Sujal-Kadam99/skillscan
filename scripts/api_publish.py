@@ -258,8 +258,15 @@ def main() -> int:
         api(token, "PATCH", "/repos/%s/git/refs/heads/%s" % (repo, args.branch),
             {"sha": sha, "force": False}, dry=args.dry_run)
     else:
-        api(token, "POST", "/repos/%s/git/refs" % repo,
-            {"ref": "refs/heads/" + args.branch, "sha": sha}, dry=args.dry_run)
+        try:
+            api(token, "POST", "/repos/%s/git/refs" % repo,
+                {"ref": "refs/heads/" + args.branch, "sha": sha}, dry=args.dry_run)
+        except RuntimeError as exc:
+            if "already exists" not in str(exc):
+                raise
+            api(token, "PATCH", "/repos/%s/git/refs/heads/%s" % (repo, args.branch),
+                {"sha": sha, "force": False}, dry=args.dry_run)
+            print("existing branch %s fast-forwarded" % args.branch)
     print("refs/heads/%s -> %s" % (args.branch, sha[:8]))
 
     if args.tag:
@@ -271,8 +278,17 @@ def main() -> int:
                        "email": os.environ.get("GIT_COMMITTER_EMAIL", "release@localhost"),
                        "date": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())},
         }, dry=args.dry_run)
-        api(token, "POST", "/repos/%s/git/refs" % repo,
-            {"ref": "refs/tags/" + args.tag, "sha": tag["sha"]}, dry=args.dry_run)
+        # a re-publish must be idempotent: create the tag, or move it if it already
+        # exists (a leftover from an earlier attempt should not abort the release)
+        try:
+            api(token, "POST", "/repos/%s/git/refs" % repo,
+                {"ref": "refs/tags/" + args.tag, "sha": tag["sha"]}, dry=args.dry_run)
+        except RuntimeError as exc:
+            if "already exists" not in str(exc):
+                raise
+            api(token, "PATCH", "/repos/%s/git/refs/tags/%s" % (repo, args.tag),
+                {"sha": tag["sha"], "force": True}, dry=args.dry_run)
+            print("existing tag %s moved" % args.tag)
         print("tag %s -> %s" % (args.tag, tag["sha"][:8]))
 
     print("\nverify: https://github.com/%s" % repo)
