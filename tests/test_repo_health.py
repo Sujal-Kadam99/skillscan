@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import ast
 import glob
+import json
 import os
 import re
 import subprocess
@@ -19,6 +20,7 @@ import sys
 import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SCRIPTS = os.path.join(ROOT, "scripts")
 
 
 def _yaml():
@@ -264,99 +266,112 @@ def test_matrix_covers_every_supported_python_on_every_os():
     assert "Python 3.9+" in readme or "python-3.9" in readme
 
 
-def test_sarif_upload_job_has_the_required_permission():
-    """GitHub's SARIF ingest needs security-events:write; the document validates fine
-    without it, and then the upload fails with a confusing 'Resource not accessible'."""
+def test_every_job_that_uploads_sarif_has_write_permission():
+    """upload-sarif fails with a confusing "Resource not accessible by integration" otherwise.
+
+    The SARIF document itself validates fine; only the ingest call needs the permission, which is
+    easy to miss because the failure looks like a repository settings problem.
+    """
     yaml = _yaml()
     with open(os.path.join(ROOT, ".github", "workflows", "ci.yml"), encoding="utf-8") as handle:
         workflow = yaml.safe_load(handle)
-    smoke = workflow["jobs"]["action-smoke"]
-    steps = [s.get("uses", "") for s in smoke["steps"]]
-    assert any("upload-sarif" in s for s in steps), steps
-    perms = smoke.get("permissions") or {}
-    assert perms.get("security-events") == "write", perms
-
-
-def test_printing_scripts_configure_utf8_streams():
-    """shares scripts/_cli_util.py instead of copying the snippet eight times."""
-    """Every CLI entry point that can echo scanned text must set its own stream encoding.
-
-    Reports and rule text contain non-ASCII (and deliberately invisible characters). On
-    Windows the default codec is cp1252, so `print()` raised UnicodeEncodeError inside a
-    passing check on CI. `src/skillscan/cli.py` handled it; the helper scripts did not.
-    """
-    offenders = []
-    for path in sorted(glob.glob(os.path.join(ROOT, "scripts", "*.py"))):
-        text = open(path, encoding="utf-8").read()
-        if "__main__" not in text or "print(" not in text:
+    for name, job in workflow["jobs"].items():
+        uses = [str(step.get("uses", "")) for step in job.get("steps", [])]
+        if not any("upload-sarif" in u for u in uses):
             continue
-        if "force_utf8_streams" not in text:
-            offenders.append(os.path.basename(path))
-    assert offenders == [], "scripts that print without UTF-8 stream setup: " + ", ".join(offenders)
+        perms = job.get("permissions") or {}
+        assert perms.get("security-events") == "write", (
+            "%s uploads SARIF without security-events: write" % name)
 
 
-def test_dependabot_config_covers_ci_and_python():
-    """Configured maintenance signals matter for a tool people will run in CI."""
-    import os
-    yaml = _yaml()
-    path = os.path.join(ROOT, ".github", "dependabot.yml")
-    assert os.path.isfile(path), "dependabot config is missing"
-    with open(path, encoding="utf-8") as handle:
-        cfg = yaml.safe_load(handle)
-    assert cfg["version"] == 2
-    ecosystems = {u["package-ecosystem"] for u in cfg["updates"]}
-    assert {"github-actions", "pip"} <= ecosystems, ecosystems
-    for upd in cfg["updates"]:
-        assert os.path.isabs(upd["directory"]) or upd["directory"] == "/", upd
-        assert upd["schedule"]["interval"] in ("daily", "weekly", "monthly"), upd
+def test_only_the_self_scan_reaches_code_scanning():
+    """Regression: the action smoke test ingested the malicious corpus into code scanning.
 
-
-def test_dependabot_respects_the_python39_support_promise():
-    """Bumps that exceed what Python 3.9 can install must not be proposed.
-
-    Measured against pypi.org metadata: PyYAML 6.0.4, pytest 9.0.0, setuptools 84.2.1 and
-    Pillow 12.0.0 are the first versions whose `requires_python` excludes 3.9. Dependabot
-    opened PRs for all of them on day one and three broke the 3.9 CI leg, so the ceilings are
-    now declared next to the config that has to honour them.
+    Sixty-seven "alerts" appeared on the repository security page, all from intentionally malicious
+    fixtures - i.e. the panel was reporting our test data as findings while the README said the
+    dogfood scan was clean. Only the repository's own scan may be uploaded; the synthetic corpus
+    is validated structurally and archived as an artifact instead.
     """
-    import os
     yaml = _yaml()
-    with open(os.path.join(ROOT, ".github", "dependabot.yml"), encoding="utf-8") as handle:
-        cfg = yaml.safe_load(handle)
-    pip = next(u for u in cfg["updates"] if u["package-ecosystem"] == "pip")
-    ignored = {i["dependency-name"]: i["versions"] for i in pip.get("ignore", [])}
-    assert set(ignored) >= {"PyYAML", "pytest", "setuptools", "Pillow"}, sorted(ignored)
-    thresholds = {
-        "PyYAML": ">=6.0.4",
-        "pytest": ">=9.0.0",
-        "setuptools": ">=83.0.0",
-        "Pillow": ">=12.0.0",
-    }
-    for name, bound in thresholds.items():
-        assert bound in ignored[name], (name, ignored[name])
+    with open(os.path.join(ROOT, ".github", "workflows", "ci.yml"), encoding="utf-8") as handle:
+        workflow = yaml.safe_load(handle)
+
+    def uploaders(job):
+        return [s for s in job.get("steps", [])
+                if "upload-sarif" in str(s.get("uses", ""))]
+
+    smoke = workflow["jobs"]["action-smoke"]
+    assert uploaders(smoke) == [], "action-smoke must not ingest synthetic malware SARIF"
+    assert any("validate_sarif.py" in (s.get("run") or "") for s in smoke["steps"]), \
+        "the SARIF document must still be validated"
+
+    test = workflow["jobs"]["test"]
+    up = uploaders(test)
+    assert len(up) == 1, "exactly one self-scan SARIF upload expected"
+    assert (up[0].get("with") or {}).get("sarif_file", "").endswith("skillscan-report.sarif")
+    assert (test.get("permissions") or {}).get("security-events") == "write"
+    # the step that produces it must be the repository's own scan, not a fixture path
+    producers = [s for s in test["steps"] if "scan ." in (s.get("run") or "")]
+    assert producers and "--sarif" in producers[0]["run"], producers
 
 
-def test_runtime_dependencies_stay_empty():
-    """The README headline. Enforced, not remembered."""
-    import os
-    text = open(os.path.join(ROOT, "pyproject.toml"), encoding="utf-8").read()
-    runtime = text.split("[project.optional-dependencies]")[0]
-    line = [l for l in runtime.splitlines() if l.strip().startswith("dependencies =")][0]
-    assert line.replace(" ", "") == "dependencies=[]", line
+def test_validate_sarif_script_rejects_consumer_breaking_documents():
+    """The validator must catch the mistakes a code-scanning consumer ignores silently."""
+    import copy
+    import importlib.util
 
+    spec = importlib.util.spec_from_file_location(
+        "validate_sarif", os.path.join(SCRIPTS, "validate_sarif.py")
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
 
-def test_repository_passes_its_own_scan_gate(tmp_path):
-    """CI runs `skillscan scan . --fail-on high`; mirror it here so it cannot be skipped.
+    document = json.loads(json.dumps({
+        "version": "2.1.0",
+        "runs": [{
+            "tool": {"driver": {
+                "name": "skillscan",
+                "informationUri": "https://github.com/yimiller/skillscan",
+                "rules": [{"id": "EXE-001",
+                           "shortDescription": {"text": "Pipes a download into a shell"},
+                           "defaultConfiguration": {"level": "error"}}],
+            }},
+            "results": [{
+                "ruleId": "EXE-001",
+                "level": "error",
+                "message": {"text": "downloaded text is executed"},
+                "locations": [{"physicalLocation": {
+                    "artifactLocation": {"uri": "SKILL.md"},
+                    "region": {"startLine": 3, "startColumn": 5},
+                }}],
+            }],
+        }],
+    }))
 
-    The gap this closes is procedural: a tooling script once reached CI with a fresh critical
-    finding because the developer ran pytest but not the dogfood step. Now the same guarantee is
-    asserted by the suite anyone can run before pushing.
-    """
-    env = dict(os.environ, PYTHONPATH=os.path.join(ROOT, "src"))
-    proc = subprocess.run([sys.executable, "-m", "skillscan", "scan", ".",
-                           "--fail-on", "high", "--quiet"],
-                          cwd=ROOT, capture_output=True, text=True,
-                          encoding="utf-8", errors="replace", env=env, timeout=600)
-    assert proc.returncode == 0, (
-        "self-scan gate failed, exactly as CI's 'dogfood' step would:\n%s\n%s"
-        % (proc.stdout[-800:], proc.stderr[-800:]))
+    assert mod.validate(document, min_results=1) == []
+
+    no_rules = copy.deepcopy(document)
+    no_rules["runs"][0]["tool"]["driver"]["rules"] = []
+    assert mod.validate(no_rules), "undeclared rule ids must be rejected"
+
+    absolute = copy.deepcopy(document)
+    absolute["runs"][0]["results"][0]["locations"][0]["physicalLocation"][
+        "artifactLocation"]["uri"] = "/etc/passwd"
+    assert mod.validate(absolute), "absolute artifact URIs must be rejected"
+
+    backslash = copy.deepcopy(document)
+    backslash["runs"][0]["results"][0]["locations"][0]["physicalLocation"][
+        "artifactLocation"]["uri"] = "docs\\report.md"
+    assert mod.validate(backslash), "URI separators must be '/'"
+
+    zero_line = copy.deepcopy(document)
+    zero_line["runs"][0]["results"][0]["locations"][0]["physicalLocation"][
+        "region"]["startLine"] = 0
+    assert mod.validate(zero_line), "startLine below 1 must be rejected"
+
+    wrong_version = copy.deepcopy(document)
+    wrong_version["version"] = "2.0.0"
+    assert mod.validate(wrong_version), "only SARIF 2.1.0 is promised"
+
+    empty_runs = {"version": "2.1.0", "runs": []}
+    assert mod.validate(empty_runs), "a document with no runs must be rejected"

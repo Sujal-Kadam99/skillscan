@@ -175,3 +175,29 @@ def test_sarif_carries_no_local_base_uri():
     assert all("originalUriBaseIds" not in run for run in sarif["runs"])
     text = json.dumps(sarif)
     assert HERE not in text and os.path.expanduser("~") not in text
+
+
+def test_sarif_passes_the_consumer_validator():
+    """CI validates the emitted SARIF with scripts/validate_sarif.py; unit-test the same path."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "validate_sarif",
+        os.path.join(HERE, os.pardir, "scripts", "validate_sarif.py"),
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    doc = json.loads(report.as_sarif(_result(), "doc-updater"))
+    assert mod.validate(doc, min_results=5) == []
+
+    # a document whose rule ids are undeclared must be rejected, since GitHub drops those results
+    broken = json.loads(report.as_sarif(_result(), "doc-updater"))
+    broken["runs"][0]["tool"]["driver"]["rules"] = []
+    assert mod.validate(broken)
+
+    # absolute artifact URIs would break mapping back to the diff
+    absolute = json.loads(report.as_sarif(_result(), "doc-updater"))
+    absolute["runs"][0]["results"][0]["locations"][0]["physicalLocation"]["artifactLocation"][
+        "uri"] = "/etc/passwd"
+    assert mod.validate(absolute)
