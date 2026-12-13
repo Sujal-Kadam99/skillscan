@@ -172,7 +172,7 @@ def test_verify_readme_passes_here_and_reports_measured_numbers():
     facts = dict(re.findall(r"(\w+)=([\d.]+)", proc.stdout.splitlines()[0]))
     assert int(facts["rules"]) >= 50 and int(facts["categories"]) == 12
     assert float(facts["recall"]) == 100.0 and float(facts["noise"]) == 0.0
-    assert int(facts["tests"]) >= 170
+    assert int(facts["tests"]) >= 172
     assert "check out" in proc.stdout
 
 
@@ -437,7 +437,7 @@ def test_sync_claims_is_idempotent_and_does_not_destroy_files(tmp_path):
     The script must (a) never shrink a file, and (b) be a no-op on the second run, or the
     doc numbers drift silently between releases.
     """
-    pkg = make_project(tmp_path, readme="# t\n\nTest suite: 182 tests\n\n5 of 5 rules with "
+    pkg = make_project(tmp_path, readme="# t\n\nTest suite: 184 tests\n\n5 of 5 rules with "
                                         "corpus evidence\n")
     first = run("sync_claims.py", "--root", str(pkg)) if False else None
     # run against a scratch copy of this repo's claims by pointing at the real repo, but in
@@ -526,3 +526,58 @@ def test_cli_has_the_escape_hatch_documented():
     out = run("api_publish.py", "--help").stdout
     assert "--allow-remote-changes" in out
     assert "--dry-run" in out
+
+
+# ------------------------------------------------------- rewrite_messages.py
+
+
+def _node(sha, parents, message, tree=None):
+    return {"sha": sha, "message": message, "tree": {"sha": tree or (sha * 2)[:40]},
+            "parents": [{"sha": p} for p in parents], "author": {"name": "a", "email": "a@b"},
+            "committer": {"name": "a", "email": "a@b"}}
+
+
+def test_rewrite_plan_covers_a_diamond_shape(tmp_path):
+    """A polluted commit behind the secondary parent must not be missed.
+
+    The first version of the tool walked first parents only and reported a clean history while the
+    commit was still reachable from the branch.
+    """
+    api = load_script("rewrite_messages")
+    nodes = {
+        "a": _node("a", [], "initial"),
+        "b": _node("b", ["a"], "good message"),
+        "bad": _node("bad", ["a"], "bad: /workspace/deep/path leaked"),
+        "m": _node("m", ["b", "bad"], "merge both"),
+    }
+    order = api.topo_order(nodes)
+    assert set(order) == {"a", "b", "bad", "m"}
+    assert order.index("bad") < order.index("m")
+    assert order.index("a") < order.index("b")
+
+    plan = api.build_plan(nodes, {}, order)
+    assert plan["bad"] is not None and "/workspace" not in plan["bad"]
+    assert plan["m"] is None and plan["b"] is None
+
+    # the affected commit's descendant has to be rebuilt as well, and parents resolved
+    remap = {}
+    for sha in order:
+        parents = [remap.get(p["sha"], p["sha"]) for p in nodes[sha]["parents"]]
+        remap[sha] = "new-" + sha if (plan[sha] is not None
+                                     or any(p != orig["sha"] for p, orig in
+                                             zip(parents, nodes[sha]["parents"]))) else sha
+    assert remap["bad"].startswith("new-")
+    assert remap["m"].startswith("new-"), "descendant of a rewritten commit must be rebuilt"
+    assert remap["b"] == "b" and remap["a"] == "a", "untouched side branch stays put"
+
+
+def test_is_affected_and_clean():
+    api = load_script("rewrite_messages")
+    assert api.is_affected("subject\n\nbody /workspace/abc/x\n")
+    assert api.is_affected("subject\nLooking in indexes: https://x\n")
+    assert api.is_affected("file:///workspace/tmp/x\n")
+    assert not api.is_affected("feat: add rule X\n\nExplains why.\n")
+    out = api.clean("subject\n\nLooking in indexes: https://x\nfile:///workspace/a/b kept?")
+    assert "Looking in indexes" not in out
+    assert "[local-path-removed]" in out
+    assert out.startswith("subject")

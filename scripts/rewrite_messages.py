@@ -1,20 +1,24 @@
 #!/usr/bin/env python3
-# skillscan:ignore-all -- like scripts/api_publish.py, this tool's whole job is an
-# authenticated call to api.github.com, so EXF-001 (token name + network sink in one file) is
-# structural rather than a finding. The token is read from the environment only, nothing local
-# is uploaded, and the file-level waiver keeps this visible in every report.
-"""Repair commit messages on GitHub without touching any tree object.
+"""Repair commit messages on GitHub without changing any tree object.
 
-Two commits were created from shell-quoted strings where the message contained backticks, so
-the shell substituted the output of `pip install` into the message - leaking local sandbox
-paths into the public history. This script rebuilds the affected commits through the git data
-API, changing only the message text, keeping tree/parents/author/committer/dates identical,
-then moves the branch and tag.
+Motivation: two commit messages here were created from shell strings containing backticks, so the
+shell substituted the output of `pip install` into them - leaking local sandbox paths into the
+public history. This tool rebuilds the affected commits through the git data API, changing only the
+message, keeping tree/parents/author/committer/dates identical, then moves the branch, tag and
+release.
 
-It refuses to run unless every commit between the branch head and the oldest affected commit is
-reachable, and prints a before/after tree comparison so a mistake is visible immediately.
+The ancestor set is a DAG, not a chain: squashed PR merges and API-created commits mean an affected
+commit can sit behind a secondary parent, so a first-parent walk can report "clean" while the commit
+is still reachable from the branch. This walks all parents, rebuilds in topological order (parents
+before children) and copies every commit whose ancestry changed, even if its own message is fine.
 
-    python3 scripts/rewrite_messages.py <owner/repo> <branch> --dry-run
+    python3 scripts/rewrite_messages.py <owner/repo> [branch] --tag v0.1.0 --dry-run
+    python3 scripts/rewrite_messages.py yimiller/skillscan main --tag v0.1.0 --messages map.json
+
+`--messages` is a JSON object mapping a commit sha prefix to the full replacement message; anything
+not listed gets the noise stripped by clean(). After rewriting, the tool asserts the tree hash is
+unchanged before moving any ref, and the branch protection flag `allow_force_pushes` must be on
+(see docs/releasing.md), because the head sha changes.
 """
 
 from __future__ import annotations
@@ -28,18 +32,19 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-if __package__ in (None, ""):  # scripts run as files, not imports
+if __package__ in (None, ""):  # scripts are run as files, not imported
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
 from _cli_util import force_utf8_streams  # noqa: E402
 
 API = "https://api.github.com"
 NOISE = re.compile(
-    r"^(Looking in indexes:|Obtaining file:|  Installing build dependencies|"
-    r"  Checking if build backend|  Getting requirements to build|"
-    r"  Preparing editable metadata|  Building wheel for|  Created wheel for|"
-    r"  Stored in directory:|Successfully built|Building wheels for collected|"
-    r"/usr/bin/bash:|pip install --quiet)")
-PATHS = re.compile(r"/workspace/[0-9a-f-]{20,}[^\s\"']*|/tmp/pip-ephem-\S+|file:///workspace\S+")
+    r"^(Looking in indexes:|Obtaining file:|  Installing build dependencies"
+    r"|  Checking if build backend|  Getting requirements to build"
+    r"|  Preparing editable metadata|  Building wheel for|  Created wheel for"
+    r"|  Stored in directory:|Successfully built|Building wheels for collected"
+    r"|/usr/bin/bash:)")
+PATHS = re.compile(r"/workspace/[0-9a-zA-Z._/-]+|/tmp/pip-ephem-\S+|file:///workspace\S+")
 
 
 def gh(token: str, method: str, path: str, body=None):
@@ -51,29 +56,63 @@ def gh(token: str, method: str, path: str, body=None):
     if data is not None:
         req.add_header("Content-Type", "application/json")
     try:
-        with urllib.request.urlopen(req, timeout=90) as resp:
+        with urllib.request.urlopen(req, timeout=120) as resp:
             raw = resp.read()
             return json.loads(raw) if raw else {}
     except urllib.error.HTTPError as exc:
-        sys.exit("git hub API %s %s -> %s %s" % (method, url, exc.code,
-                                                 exc.read().decode("utf-8", "replace")[:300]))
+        sys.exit("github API %s %s -> %s %s"
+                 % (method, url, exc.code, exc.read().decode("utf-8", "replace")[:300]))
 
 
-def clean(message: str):
-    """Drop shell-substituted command output, keeping the real message body."""
-    lines = message.split("\n")
-    out = []
-    for line in lines:
+def is_affected(message: str) -> bool:
+    return bool(PATHS.search(message)) or any(
+        NOISE.match(line.strip()) for line in message.split("\n"))
+
+
+def clean(message: str) -> str:
+    """Strip substituted command output and rewrite absolute paths that leaked."""
+    kept = []
+    for line in message.split("\n"):
         if NOISE.match(line.strip()):
             continue
-        out.append(PATHS.sub("[local-path-removed]", line))
-    text = "\n".join(out).strip("\n")
-    return text
+        kept.append(PATHS.sub("[local-path-removed]", line))
+    text = "\n".join(kept).strip("\n")
+    return text or message.split("\n")[0]
 
 
-def affected(message: str) -> bool:
-    return bool(PATHS.search(message)) or any(
-        NOISE.match(l.strip()) for l in message.split("\n") if l)
+def topo_order(nodes: dict):
+    """Parents before children, stable for equal depth.
+
+    Depth here means 1 + max(depth of parents), which is a valid build order for a DAG and avoids
+    recursion on long histories. Nodes whose parents are missing (not fetched) sort first.
+    """
+    depth = {}
+
+    def depth_of(sha, stack=()):
+        if sha in depth:
+            return depth[sha]
+        if sha in stack:  # defensive: a malformed graph must not hang
+            return 0
+        parents = [p["sha"] for p in (nodes[sha].get("parents") or []) if p["sha"] in nodes]
+        depth[sha] = 1 + max((depth_of(p, stack + (sha,)) for p in parents), default=-1)
+        return depth[sha]
+
+    return sorted(nodes, key=lambda s: (depth_of(s), s))
+
+
+def build_plan(nodes: dict, overrides: dict, order: list):
+    """Return {sha: new_message_or_None}; None means 'copy unchanged, parents permitting'."""
+    plan = {}
+    for sha in order:
+        message = nodes[sha]["message"]
+        replacement = None
+        for prefix, text in overrides.items():
+            if sha.startswith(prefix):
+                replacement = text.rstrip("\n")
+                break
+        plan[sha] = replacement if replacement is not None else (
+            clean(message) if is_affected(message) else None)
+    return plan
 
 
 def main() -> int:
@@ -82,113 +121,108 @@ def main() -> int:
     ap.add_argument("repo")
     ap.add_argument("branch", nargs="?", default="main")
     ap.add_argument("--tag", default="")
-    ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--messages", default="",
-                    help="JSON map of current commit sha prefix -> full replacement message")
+                    help="JSON map of commit sha prefix -> full replacement message")
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--limit", type=int, default=400, help="max commits in the ancestor DAG")
     args = ap.parse_args()
-
-    overrides = {}
-    if args.messages:
-        overrides = json.load(open(args.messages, encoding="utf-8"))
 
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
     if not token:
-        sys.exit("set GH_TOKEN")
+        print("set GH_TOKEN (or GITHUB_TOKEN)", file=sys.stderr)
+        return 2
+    overrides = json.load(open(args.messages, encoding="utf-8")) if args.messages else {}
 
     head = gh(token, "GET", "/repos/%s/git/ref/heads/%s" % (args.repo, args.branch))["object"]["sha"]
 
-    # collect the ancestor chain from head backwards
-    chain, cursor = [], head
-    while cursor:
-        c = gh(token, "GET", "/repos/%s/git/commits/%s" % (args.repo, cursor))
-        chain.append(c)
-        parents = c.get("parents") or []
-        cursor = parents[0]["sha"] if parents else None
+    nodes = {}
+    queue = [head]
+    while queue:
+        sha = queue.pop(0)
+        if sha in nodes:
+            continue
+        nodes[sha] = gh(token, "GET", "/repos/%s/git/commits/%s" % (args.repo, sha))
+        for parent in nodes[sha].get("parents") or []:
+            if parent["sha"] not in nodes:
+                queue.append(parent["sha"])
+        if len(nodes) > args.limit:
+            print("history larger than --limit %d; refusing" % args.limit, file=sys.stderr)
+            return 1
 
-    first_bad = 0
-    for index, c in enumerate(chain):
-        if affected(c["message"]):
-            first_bad = index
-    if first_bad == 0 and not affected(chain[0]["message"]):
-        print("no affected commit messages found; nothing to do")
+    order = topo_order(nodes)
+    plan = build_plan(nodes, overrides, order)
+    affected = [s for s in order if plan[s] is not None]
+    print("%d commits in the ancestor DAG of %s, %d message(s) to repair"
+          % (len(nodes), head[:8], len(affected)))
+    for sha in affected:
+        print("   %s  %r -> %r" % (sha[:8], nodes[sha]["message"].split("\n")[0][:44],
+                                  plan[sha].split("\n")[0][:44]))
+    if not affected:
+        print("nothing to do")
         return 0
-    print("branch head: %s; %d commits inspected; oldest affected = position %d"
-          % (head[:8], len(chain), first_bad))
 
-    # rebuild from the last clean ancestor downwards (chain is head -> root)
     remap = {}
-    old_tree = chain[0]["tree"]["sha"]
-    for c in reversed(chain[: first_bad + 1]):
-        sha = c["sha"]
-        message = c["message"]
-        new_message = message
-        for prefix, text in overrides.items():
-            if sha.startswith(prefix):
-                new_message = text.rstrip("\n")
-                break
-        else:
-            if affected(message):
-                new_message = clean(message)
-        parents = [remap[p["sha"]] for p in (c.get("parents") or [])]
-        if new_message == message and all(p == orig["sha"] for p, orig in
-                                          zip(parents, c.get("parents") or [])):
+    new_commits = 0
+    for sha in order:
+        c = nodes[sha]
+        message = plan[sha] if plan[sha] is not None else c["message"]
+        parents = [remap.get(p["sha"], p["sha"]) for p in (c.get("parents") or [])]
+        untouched = (plan[sha] is None
+                     and parents == [p["sha"] for p in (c.get("parents") or [])])
+        if untouched:
             remap[sha] = sha
             continue
-        payload = {
-            "message": new_message,
-            "tree": c["tree"]["sha"],
-            "parents": parents,
-            "author": c["author"],
-            "committer": c["committer"],
-        }
+        payload = {"message": message, "tree": c["tree"]["sha"], "parents": parents,
+                   "author": c["author"], "committer": c["committer"]}
         if args.dry_run:
-            print("dry-run: would rewrite %s (%d -> %d chars)"
-                  % (sha[:8], len(message), len(new_message)))
+            print("dry-run: would create a commit for %s (%d -> %d chars)"
+                  % (sha[:8], len(c["message"]), len(message)))
             remap[sha] = sha
             continue
         made = gh(token, "POST", "/repos/%s/git/commits" % args.repo, payload)
         remap[sha] = made["sha"]
-        print("rewrote %s -> %s" % (sha[:8], made["sha"][:8]))
+        new_commits += 1
+        if plan[sha] is not None:
+            print("   rewrote %s -> %s" % (sha[:8], made["sha"][:8]))
 
     new_head = remap[head]
     if new_head == head:
         print("head unchanged")
         return 0
-    new_tree = gh(token, "GET", "/repos/%s/git/commits/%s" % (args.repo, new_head))["tree"]["sha"]
-    if new_tree != old_tree:
-        sys.exit("ABORT: tree changed (%s -> %s); messages only were intended"
-                 % (old_tree[:8], new_tree[:8]))
-    print("tree unchanged: %s" % new_tree[:8])
-
     if not args.dry_run:
+        after = gh(token, "GET", "/repos/%s/git/commits/%s" % (args.repo, new_head))
+        if after["tree"]["sha"] != nodes[head]["tree"]["sha"]:
+            print("ABORT: tree changed (%s -> %s); this tool must not alter content"
+                  % (nodes[head]["tree"]["sha"][:8], after["tree"]["sha"][:8]), file=sys.stderr)
+            return 1
+        print("tree unchanged: %s; created %d commit object(s)"
+              % (after["tree"]["sha"][:8], new_commits))
         gh(token, "PATCH", "/repos/%s/git/refs/heads/%s" % (args.repo, args.branch),
            {"sha": new_head, "force": True})
         print("refs/heads/%s -> %s" % (args.branch, new_head[:8]))
+
         if args.tag:
-            tag_ref = gh(token, "GET", "/repos/%s/git/ref/tags/%s" % (args.repo, args.tag))
-            old_tag_sha = tag_ref["object"]["sha"]
-            if tag_ref["object"]["type"] == "tag":
-                old_tag = gh(token, "GET", "/repos/%s/git/tags/%s" % (args.repo, old_tag_sha))
-                made = gh(token, "POST", "/repos/%s/git/tags" % args.repo, {
-                    "tag": args.tag, "message": old_tag["message"], "object": new_head,
-                    "type": "commit", "tagger": old_tag["tagger"],
-                })
-                gh(token, "PATCH", "/repos/%s/git/refs/tags/%s" % (args.repo,
-                                                                   urllib.parse.quote(args.tag, safe="")),
-                   {"sha": made["sha"], "force": True})
-                print("tag %s -> %s" % (args.tag, made["sha"][:8]))
+            ref = gh(token, "GET",
+                     "/repos/%s/git/ref/tags/%s" % (args.repo, urllib.parse.quote(args.tag, safe="")))
+            obj = ref["object"]
+            if obj["type"] == "tag":
+                old = gh(token, "GET", "/repos/%s/git/tags/%s" % (args.repo, obj["sha"]))
+                made = gh(token, "POST", "/repos/%s/git/tags" % args.repo,
+                          {"tag": args.tag, "message": old["message"], "object": new_head,
+                           "type": "commit", "tagger": old["tagger"]})
+                target, kind = made["sha"], "annotated"
             else:
-                gh(token, "PATCH", "/repos/%s/git/refs/tags/%s" % (args.repo,
-                                                                   urllib.parse.quote(args.tag, safe="")),
-                   {"sha": new_head, "force": True})
-                print("lightweight tag %s -> %s" % (args.tag, new_head[:8]))
-        # keep the release pointing at the rewritten head
-        rel = gh(token, "GET", "/repos/%s/releases/tags/%s" % (args.repo, args.tag or "nope")) \
-            if args.tag else {}
-        if rel.get("id"):
-            gh(token, "PATCH", "/repos/%s/releases/%s" % (args.repo, rel["id"]),
-               {"tag_name": args.tag, "target_commitish": new_head})
-            print("release %s retargeted" % rel.get("name") or args.tag)
+                target, kind = new_head, "lightweight"
+            gh(token, "PATCH",
+               "/repos/%s/git/refs/tags/%s" % (args.repo, urllib.parse.quote(args.tag, safe="")),
+               {"sha": target, "force": True})
+            print("tag %s (%s) -> %s" % (args.tag, kind, target[:8]))
+            rel = gh(token, "GET", "/repos/%s/releases/tags/%s" % (args.repo, args.tag))
+            if rel.get("id"):
+                gh(token, "PATCH", "/repos/%s/releases/%s" % (args.repo, rel["id"]),
+                   {"tag_name": args.tag, "target_commitish": new_head})
+                print("release retargeted: %s" % rel.get("name"))
+    print("\ndone: https://github.com/%s/commits" % args.repo)
     return 0
 
 
