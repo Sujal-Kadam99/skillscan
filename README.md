@@ -27,9 +27,10 @@ zero dependencies, fully offline.**
 
 ![what skillscan finds in a real bundle](docs/media/hero.png)
 
+[Live demo report](https://yimiller.github.io/skillscan/sample-report.html) ·
 [Install](#install) · [30-second demo](#30-second-demo) · [What it catches](#what-it-catches) ·
-[Reproducible numbers](#the-numbers-you-can-reproduce-yourself) · [CI](#put-it-in-ci-30-seconds) ·
-[Rules](docs/rules.md) · [FAQ](#faq)
+[Reproducible numbers](#the-numbers-you-can-reproduce-yourself) ·
+[CI](#put-it-in-ci-30-seconds) · [Rules](docs/rules.md) · [FAQ](#faq)
 
 </div>
 
@@ -397,7 +398,7 @@ PRs are:
 2. **a precision regression** — a real benign phrase that annoys you, pinned in
    `tests/test_precision.py`.
 
-Good first issues carry the **`good first issue`** label (see the *Issues* tab) —
+Good first issues are live: [corpus samples for unevidenced rules](../../issues/1), [guardrail-bypass rule](../../issues/2), [`skillscan ci`](../../issues/3), [baseline file](../../issues/4), [precision sweep](../../issues/5) —
 the usual shape is "add rule for X, here is the sample".
 
 One-command release (needs an authenticated `gh`; verifies everything first):
